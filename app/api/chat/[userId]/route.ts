@@ -20,8 +20,12 @@ export async function GET(
 
   await connectMongoDB();
 
+  // lean: read-only, polled every 1–3s with the whole history — skip building a full
+  // Mongoose document per message (old messages may lack newer fields; clients treat
+  // missing the same as the default)
   const chats = await Chat.find({ userId })
-    .sort({ createdAt: 1 });
+    .sort({ createdAt: 1 })
+    .lean();
 
   return NextResponse.json(chats);
 }
