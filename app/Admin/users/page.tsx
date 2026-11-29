@@ -2,6 +2,10 @@
 import { useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
+import {
+  AdminPage, PageHeader, HeaderButton, FilterTabs, SearchBar, TableCard, HeadRow, Th, Tr, Td,
+  DocCell, StatusBadge, Dash, RowIconButton, LoadingCard, EmptyCard, type TabItem,
+} from '@/components/admin/AdminUI';
 
 type UserRole = 'user' | 'employee' | 'admin';
 
@@ -24,11 +28,13 @@ const PERMISSION_LABELS: Record<string, string> = {
 const PERMISSION_KEYS = Object.keys(PERMISSION_LABELS);
 const STARTER_PERMISSIONS = ['quotation', 'po'];
 
-const ROLE_BADGE: Record<UserRole, string> = {
-  admin:    'badge-error',
-  employee: 'badge-warning',
-  user:     'badge-ghost',
+const ROLE_TONE: Record<UserRole, 'error' | 'warning' | 'neutral'> = {
+  admin:    'error',
+  employee: 'warning',
+  user:     'neutral',
 };
+
+type RoleFilter = 'all' | UserRole;
 
 const ROLE_LABELS: Record<UserRole, string> = {
   admin:    'Admin',
@@ -45,6 +51,8 @@ export default function UsersPage() {
   const [loading, setLoading]       = useState(true);
   const [editUser, setEditUser]     = useState<UserDoc | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+  const [search, setSearch]         = useState('');
 
   // create form state
   const [form, setForm] = useState({
@@ -116,105 +124,70 @@ export default function UsersPage() {
     onChange(current.includes(key) ? current.filter((p) => p !== key) : [...current, key]);
   }
 
+  const roleCount = (r: UserRole) => users.filter((u) => u.role === r).length;
+  const tabs: TabItem<RoleFilter>[] = [
+    { key: 'all',      label: 'ทั้งหมด',   count: users.length },
+    { key: 'admin',    label: 'Admin',    count: roleCount('admin') },
+    { key: 'employee', label: 'Employee', count: roleCount('employee') },
+    { key: 'user',     label: 'Customer', count: roleCount('user') },
+  ];
+  const q = search.trim().toLowerCase();
+  const shown = users.filter((u) =>
+    (roleFilter === 'all' || u.role === roleFilter) &&
+    (!q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
+  );
+
   return (
-    <div className="font-mc min-h-screen bg-base-200 text-base-content p-4 lg:p-8">
-      <div className="max-w-5xl mx-auto flex flex-col gap-6">
+    <AdminPage>
+      <PageHeader
+        title="จัดการผู้ใช้งาน"
+        badge={{ label: `${users.length} คน` }}
+        subtitle="เพิ่ม แก้ไข และกำหนดสิทธิ์การเข้าถึงของ Employee"
+        actions={<HeaderButton variant="accent" icon="plus" onClick={() => setShowCreate(true)}>เพิ่มผู้ใช้</HeaderButton>}
+      />
 
-        {/* Header */}
-        <div className="pt-2">
-          <p className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-base-content/55 mb-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-            Admin Console
-          </p>
-          <div className="flex items-center justify-between flex-wrap gap-4">
-            <div>
-              <h1 className="text-3xl md:text-4xl font-medium tracking-mc leading-tight">
-                จัดการ<span className="text-accent">ผู้ใช้งาน</span>
-              </h1>
-              <p className="text-sm text-base-content/55 mt-1">เพิ่ม แก้ไข และกำหนดสิทธิ์การเข้าถึงของ Employee</p>
-            </div>
-            <button
-              className="btn btn-primary btn-sm rounded-xl gap-2"
-              onClick={() => setShowCreate(true)}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-              </svg>
-              เพิ่มผู้ใช้
-            </button>
-          </div>
-        </div>
+      <FilterTabs tabs={tabs} value={roleFilter} onChange={setRoleFilter} />
+      <SearchBar value={search} onChange={setSearch} placeholder="ค้นหาชื่อหรืออีเมล…" />
 
-        {/* User table */}
-        <div className="bg-base-100 border border-base-300/70 rounded-[2rem] shadow-mc-sm overflow-hidden">
-          {loading ? (
-            <div className="flex justify-center py-16">
-              <span className="loading loading-spinner loading-md" />
-            </div>
-          ) : users.length === 0 ? (
-            <p className="text-center py-16 text-base-content/40 text-sm">ยังไม่มีผู้ใช้</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="table table-sm w-full">
-                <thead>
-                  <tr className="bg-base-200/60 text-[10px] uppercase tracking-wider text-base-content/40">
-                    <th>ชื่อ / อีเมล</th>
-                    <th>Role</th>
-                    <th>Permissions</th>
-                    <th className="text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u._id} className="hover:bg-base-200/30 transition-colors">
-                      <td>
-                        <div className="font-medium text-sm">{u.name}</div>
-                        <div className="text-xs text-base-content/50">{u.email}</div>
-                      </td>
-                      <td>
-                        <span className={`badge badge-sm ${ROLE_BADGE[u.role] ?? 'badge-ghost'}`}>
-                          {ROLE_LABELS[u.role] ?? u.role}
-                        </span>
-                      </td>
-                      <td>
-                        {u.role === 'employee' ? (
-                          <div className="flex flex-wrap gap-1">
-                            <span className="badge badge-xs badge-info">Chat</span>
-                            {(u.permissions ?? []).map((p) => (
-                              <span key={p} className="badge badge-xs badge-outline">
-                                {PERMISSION_LABELS[p] ?? p}
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-base-content/30">—</span>
-                        )}
-                      </td>
-                      <td className="text-right">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            className="btn btn-xs btn-ghost"
-                            onClick={() => setEditUser({ ...u })}
-                          >แก้ไข</button>
-                          <button
-                            className="btn btn-xs btn-error btn-outline"
-                            onClick={() => handleDelete(u)}
-                          >ลบ</button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+      {loading ? (
+        <LoadingCard />
+      ) : shown.length === 0 ? (
+        <EmptyCard icon="user" title={users.length === 0 ? 'ยังไม่มีผู้ใช้' : 'ไม่พบผู้ใช้'} onClear={search ? () => setSearch('') : undefined} />
+      ) : (
+        <TableCard minWidth={720}>
+          <HeadRow>
+            <Th>ชื่อ / อีเมล</Th><Th>Role</Th><Th>Permissions</Th><Th align="right">Action</Th>
+          </HeadRow>
+          <tbody>
+            {shown.map((u) => (
+              <Tr key={u._id}>
+                <Td><DocCell icon="user" title={u.name} sub={u.email} /></Td>
+                <Td><StatusBadge tone={ROLE_TONE[u.role] ?? 'neutral'}>{ROLE_LABELS[u.role] ?? u.role}</StatusBadge></Td>
+                <Td>
+                  {u.role === 'employee' ? (
+                    <div className="flex flex-wrap gap-1">
+                      <span className="badge badge-xs badge-info">Chat</span>
+                      {(u.permissions ?? []).map((p) => (
+                        <span key={p} className="badge badge-xs badge-outline">{PERMISSION_LABELS[p] ?? p}</span>
+                      ))}
+                    </div>
+                  ) : <Dash />}
+                </Td>
+                <Td align="right">
+                  <div className="flex justify-end gap-1">
+                    <RowIconButton icon="edit" label="แก้ไข" onClick={() => setEditUser({ ...u })} />
+                    <RowIconButton icon="trash" label="ลบ" danger onClick={() => handleDelete(u)} />
+                  </div>
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </TableCard>
+      )}
 
-        {/* Chat note */}
-        <p className="text-xs text-base-content/40 px-1">
-          * Chat เป็นสิทธิ์พื้นฐานของทุก Employee — ไม่ต้องกำหนดเพิ่มเติม
-        </p>
-      </div>
+      <p className="text-[11px] text-base-content/40 px-1">
+        * Chat เป็นสิทธิ์พื้นฐานของทุก Employee — ไม่ต้องกำหนดเพิ่มเติม
+      </p>
 
       {/* ── Create modal ── */}
       {showCreate && (
@@ -336,6 +309,6 @@ export default function UsersPage() {
           <div className="modal-backdrop" onClick={() => setEditUser(null)} />
         </div>
       )}
-    </div>
+    </AdminPage>
   );
 }

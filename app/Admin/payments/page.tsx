@@ -5,6 +5,10 @@ import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import PaymentStatusBadge from "@/components/payment/PaymentStatusBadge";
+import {
+  AdminPage, PageHeader, StatCards, FilterTabs, SearchBar, TableCard, HeadRow, Th, Tr, Td,
+  DocCell, PersonCell, StatusBadge, Money, RowLink, LoadingCard, EmptyCard, MobileRow, type TabItem,
+} from "@/components/admin/AdminUI";
 
 interface PaymentProof {
   _id: string;
@@ -88,190 +92,95 @@ export default function AdminPaymentsListPage() {
   if (!session) return null;
   if (!isAdmin) return null;
 
+  const approvedCount = proofs.filter((p) => p.status === "approved").length;
+  const tabs: TabItem<typeof filter>[] = [
+    { key: "all",      label: "ทั้งหมด", count: proofs.length },
+    { key: "pending",  label: "รอตรวจสอบ", count: pendingCount, alert: true },
+    { key: "approved", label: "อนุมัติแล้ว", count: approvedCount },
+    { key: "rejected", label: "ถูกปฏิเสธ", count: rejectedCount },
+  ];
+  const open = (proof: PaymentProof) => router.push(`/Admin/payments/${proof._id}`);
+  const poText = (proof: PaymentProof) =>
+    `${proof.poNumbers?.slice(0, 2).join(", ") ?? ""}${(proof.poNumbers?.length ?? 0) > 2 ? "..." : ""}`;
+  const round = (proof: PaymentProof) =>
+    proof.installmentNumber > 1 ? <StatusBadge>งวดที่ {proof.installmentNumber}</StatusBadge> : null;
+
   return (
-    <div className="min-h-screen bg-base-200 py-8 px-4">
-      <div className="max-w-6xl mx-auto space-y-5">
+    <AdminPage>
+      <PageHeader
+        title="หลักฐานการชำระเงิน"
+        badge={pendingCount > 0 ? { label: `${pendingCount} รอตรวจ`, alert: true } : undefined}
+        subtitle={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            ตรวจสอบและอนุมัติหลักฐานการโอนเงินจากลูกค้า
+            {billingIdParam && (
+              <>
+                <span className="badge badge-primary badge-xs">กรองตามใบวางบิล</span>
+                <button type="button" className="link link-primary" onClick={() => router.push("/Admin/payments")}>ล้างตัวกรอง</button>
+              </>
+            )}
+          </span>
+        }
+        onBack={() => router.push("/Admin")}
+      />
 
-        {/* Header */}
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl font-bold">จัดการหลักฐานการชำระเงิน</h1>
-            <p className="text-base-content/60 text-sm mt-1">ตรวจสอบและอนุมัติหลักฐานการโอนเงินจากลูกค้า</p>
-          {billingIdParam && (
-            <div className="flex items-center gap-2 mt-1">
-              <span className="badge badge-primary badge-sm">กรองตามใบวางบิล</span>
-              <button className="btn btn-ghost btn-xs" onClick={() => router.push("/Admin/payments")}>ล้างตัวกรอง</button>
-            </div>
-          )}
-          </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => router.push("/Admin")}>← กลับ</button>
-        </div>
+      <StatCards items={[
+        { label: "รอตรวจสอบ", value: `${pendingCount} รายการ`, sub: `${fmt(pendingTotal)} บาท`, tone: pendingCount ? "warning" : "neutral", icon: "clock" },
+        { label: "อนุมัติแล้ว", value: `${fmt(approvedTotal)} ฿`, sub: `${approvedCount} รายการ`, tone: "success", icon: "check" },
+        { label: "ถูกปฏิเสธ", value: `${rejectedCount} รายการ`, sub: "รอลูกค้าส่งใหม่", tone: rejectedCount ? "error" : "neutral", icon: "xcircle" },
+      ]} />
 
-        {/* Financial Summary Cards */}
-        <div className="stats stats-vertical sm:stats-horizontal shadow w-full bg-base-100">
-          <div className="stat">
-            <div className="stat-figure text-warning">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
-            <div className="stat-title">รอตรวจสอบ</div>
-            <div className="stat-value text-warning text-xl">{pendingCount} รายการ</div>
-            <div className="stat-desc">{fmt(pendingTotal)} บาท</div>
-          </div>
-          <div className="stat">
-            <div className="stat-figure text-success">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </div>
-            <div className="stat-title">อนุมัติแล้ว</div>
-            <div className="stat-value text-success text-xl">{fmt(approvedTotal)} ฿</div>
-            <div className="stat-desc">{proofs.filter((p) => p.status === "approved").length} รายการ</div>
-          </div>
-          <div className="stat">
-            <div className="stat-figure text-error">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </div>
-            <div className="stat-title">ถูกปฏิเสธ</div>
-            <div className="stat-value text-error text-xl">{rejectedCount} รายการ</div>
-            <div className="stat-desc">รอลูกค้าส่งใหม่</div>
-          </div>
-        </div>
+      <FilterTabs tabs={tabs} value={filter} onChange={setFilter} />
+      <SearchBar value={search} onChange={setSearch} placeholder="ค้นหาเลขหลักฐาน, ลูกค้า, เลขใบวางบิล หรือ PO…" />
 
-        {/* Filter + Search */}
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="tabs tabs-boxed bg-base-100 shadow-sm shrink-0">
-            {(["all", "pending", "approved", "rejected"] as const).map((tab) => (
-              <button
-                key={tab}
-                className={`tab ${filter === tab ? "tab-active" : ""}`}
-                onClick={() => setFilter(tab)}
-              >
-                {tab === "all" && "ทั้งหมด"}
-                {tab === "pending" && (
-                  <span className="flex items-center gap-1.5">
-                    รอตรวจสอบ
-                    {pendingCount > 0 && (
-                      <span className="badge badge-warning badge-xs font-bold">{pendingCount}</span>
-                    )}
-                  </span>
-                )}
-                {tab === "approved" && "อนุมัติแล้ว"}
-                {tab === "rejected" && "ถูกปฏิเสธ"}
-              </button>
+      {loading ? (
+        <LoadingCard />
+      ) : filtered.length === 0 ? (
+        <EmptyCard icon="receipt" title="ไม่พบรายการ" onClear={search ? () => setSearch("") : undefined} />
+      ) : (
+        <TableCard
+          minWidth={900}
+          mobile={filtered.map((proof) => (
+            <MobileRow
+              key={proof._id}
+              icon="receipt"
+              attention={proof.status === "pending"}
+              title={proof.proofNumber}
+              badges={<>{round(proof)}<PaymentStatusBadge status={proof.status as "pending" | "approved" | "rejected"} size="sm" /></>}
+              sub={`${proof.customerName} · ${proof.billingNumber}`}
+              right={<>
+                <Money value={proof.amount} tone="neutral" suffix=" ฿" />
+                <p className="text-[10px] text-base-content/40 mt-0.5">
+                  {METHOD_LABEL[proof.paymentMethod] ?? proof.paymentMethod} · {fmtDate(proof.paymentDate)}
+                </p>
+              </>}
+              onClick={() => open(proof)}
+            />
+          ))}
+        >
+          <HeadRow>
+            <Th>เลขที่หลักฐาน</Th><Th>ลูกค้า</Th><Th>ใบวางบิล</Th><Th align="right">ยอดเงิน</Th>
+            <Th>วิธีชำระ</Th><Th>วันที่โอน</Th><Th>สถานะ</Th><Th align="right" />
+          </HeadRow>
+          <tbody>
+            {filtered.map((proof) => (
+              <Tr key={proof._id} attention={proof.status === "pending"} onClick={() => open(proof)}>
+                <Td><DocCell icon="receipt" title={proof.proofNumber} attention={proof.status === "pending"} badges={round(proof)} /></Td>
+                <Td><PersonCell name={proof.customerName} email={proof.customerEmail} /></Td>
+                <Td>
+                  <p className="text-sm text-base-content/80">{proof.billingNumber}</p>
+                  {poText(proof) && <p className="text-[11px] text-base-content/40">{poText(proof)}</p>}
+                </Td>
+                <Td align="right"><Money value={proof.amount} tone="neutral" suffix=" ฿" /></Td>
+                <Td muted>{METHOD_LABEL[proof.paymentMethod] ?? proof.paymentMethod}</Td>
+                <Td muted className="whitespace-nowrap">{fmtDate(proof.paymentDate)}</Td>
+                <Td><PaymentStatusBadge status={proof.status as "pending" | "approved" | "rejected"} size="sm" /></Td>
+                <Td align="right"><RowLink onClick={() => open(proof)}>ตรวจสอบ</RowLink></Td>
+              </Tr>
             ))}
-          </div>
-          <input
-            type="text"
-            className="input input-bordered input-sm flex-1"
-            placeholder="ค้นหา proof#, ลูกค้า, billing#..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-
-        {/* Table (desktop) */}
-        {loading ? (
-          <div className="flex justify-center py-16"><span className="loading loading-spinner loading-lg" /></div>
-        ) : filtered.length === 0 ? (
-          <div className="card bg-base-100 shadow-sm">
-            <div className="card-body text-center text-base-content/40 py-16">ไม่พบรายการ</div>
-          </div>
-        ) : (
-          <>
-            {/* Desktop table */}
-            <div className="hidden md:block card bg-base-100 shadow-sm overflow-hidden">
-              <table className="table table-sm">
-                <thead className="bg-base-200">
-                  <tr>
-                    <th>เลขที่หลักฐาน</th>
-                    <th>ลูกค้า</th>
-                    <th>ใบวางบิล</th>
-                    <th className="text-right">ยอดเงิน</th>
-                    <th>วิธีชำระ</th>
-                    <th>วันที่โอน</th>
-                    <th>สถานะ</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((proof) => (
-                    <tr key={proof._id} className="hover cursor-pointer" onClick={() => router.push(`/Admin/payments/${proof._id}`)}>
-                      <td>
-                        <div>
-                          <p className="font-medium text-sm">{proof.proofNumber}</p>
-                          {proof.installmentNumber > 1 && (
-                            <span className="badge badge-ghost badge-xs">งวดที่ {proof.installmentNumber}</span>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <div>
-                          <p className="text-sm font-medium">{proof.customerName}</p>
-                          <p className="text-xs text-base-content/50">{proof.customerEmail}</p>
-                        </div>
-                      </td>
-                      <td>
-                        <div>
-                          <p className="text-sm">{proof.billingNumber}</p>
-                          <p className="text-xs text-base-content/40">{proof.poNumbers?.slice(0, 2).join(", ")}{(proof.poNumbers?.length ?? 0) > 2 ? "..." : ""}</p>
-                        </div>
-                      </td>
-                      <td className="text-right font-bold">{fmt(proof.amount)} ฿</td>
-                      <td className="text-sm">{METHOD_LABEL[proof.paymentMethod] ?? proof.paymentMethod}</td>
-                      <td className="text-sm text-base-content/60">{fmtDate(proof.paymentDate)}</td>
-                      <td>
-                        <PaymentStatusBadge status={proof.status as "pending" | "approved" | "rejected"} />
-                      </td>
-                      <td>
-                        <button
-                          className="btn btn-ghost btn-xs"
-                          onClick={(e) => { e.stopPropagation(); router.push(`/Admin/payments/${proof._id}`); }}
-                        >
-                          ตรวจสอบ →
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile cards */}
-            <div className="md:hidden space-y-3">
-              {filtered.map((proof) => (
-                <div
-                  key={proof._id}
-                  className="card bg-base-100 shadow-sm cursor-pointer active:scale-[0.99] transition-transform"
-                  onClick={() => router.push(`/Admin/payments/${proof._id}`)}
-                >
-                  <div className="card-body p-4 gap-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-sm">{proof.proofNumber}</p>
-                        <p className="text-xs text-base-content/50">{proof.customerName}</p>
-                      </div>
-                      <PaymentStatusBadge status={proof.status as "pending" | "approved" | "rejected"} />
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-base-content/50">{proof.billingNumber}</span>
-                      <span className="font-bold">{fmt(proof.amount)} ฿</span>
-                    </div>
-                    <div className="flex justify-between text-xs text-base-content/40">
-                      <span>{METHOD_LABEL[proof.paymentMethod]}</span>
-                      <span>{fmtDate(proof.paymentDate)}</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-
-      </div>
-    </div>
+          </tbody>
+        </TableCard>
+      )}
+    </AdminPage>
   );
 }
