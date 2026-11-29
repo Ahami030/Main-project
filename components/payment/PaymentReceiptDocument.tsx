@@ -1,4 +1,5 @@
 import React from "react";
+import { bahtText } from "@/lib/bahtText";
 
 export interface PaymentReceiptProps {
   receipt: {
@@ -22,35 +23,41 @@ const fmt = (n: number) =>
 
 const fmtDate = (d: string | null | undefined) => {
   if (!d) return "-";
-  return new Date(d).toLocaleDateString("th-TH", { year: "numeric", month: "long", day: "numeric" });
+  return new Date(d).toLocaleDateString("th-TH", { year: "numeric", month: "short", day: "numeric" });
 };
 
-const METHOD_LABEL: Record<string, string> = {
-  bank_transfer: "โอนเงินผ่านธนาคาร",
-  cash:          "เงินสด",
-  cheque:        "เช็ค",
+// "ชำระโดย" checkboxes — the one matching paymentMethod gets ticked
+const METHODS: { key: string; label: string }[] = [
+  { key: "cash",          label: "เงินสด" },
+  { key: "bank_transfer", label: "โอนเงิน" },
+  { key: "cheque",        label: "เช็ค" },
+  { key: "credit_card",   label: "บัตรเครดิต" },
+];
+
+const MIN_ROWS = 6; // empty lines keep the A4 layout steady
+
+// ─── Palette (fixed hex — html2canvas/print can't read theme vars) ───────────
+const ORANGE = "#b9470b";
+const TINT   = "#fdf1e7";
+const ZEBRA  = "#f8f7f6";
+const INK    = "#1f2937";
+const MUTED  = "#6b7280";
+const FAINT  = "#9ca3af";
+const LINE   = "#e5e7eb";
+
+const COMPANY = {
+  name: "หจก.แพร่สงวนพาณิชย์",
+  address: "38/10 ม.3 ต.ทุ่งกวาว อ.เมือง จ.แพร่ 54000",
+  phone: "093-1625696",
+  taxId: "0543543000476",
 };
 
-// ─── Palette (fixed hex). Structure relies on borders + text colour so it stays
-// legible in B&W / when browsers drop background colours on print. ─────────────
-const GREEN  = "#166534";
-const GREEN2 = "#15803d";
-const INK     = "#1f2937";
-const MUTED   = "#6b7280";
-const FAINT   = "#9ca3af";
-const LINE    = "#e5e7eb";
-const TINT     = "#f0fdf4"; // green-50 — near-white / low ink
+const cell: React.CSSProperties = { padding: "7px 10px", fontSize: "11.5px" };
+const label: React.CSSProperties = { color: ORANGE, fontSize: "10px", fontWeight: 700, letterSpacing: "0.06em", margin: 0 };
 
 export default function PaymentReceiptDocument({ receipt }: PaymentReceiptProps) {
-  const references = [
-    { label: "อ้างอิงใบวางบิล", value: receipt.billingNumber },
-    ...(receipt.poNumbers.length > 0 && receipt.poNumbers.join(", ") !== receipt.billingNumber
-      ? [{ label: "เลขที่ PO", value: receipt.poNumbers.join(", ") }]
-      : []),
-    { label: "วิธีชำระ", value: `${METHOD_LABEL[receipt.paymentMethod] ?? receipt.paymentMethod}${receipt.bankName ? ` — ${receipt.bankName}` : ""}` },
-    ...(receipt.referenceNumber ? [{ label: "เลขอ้างอิง", value: receipt.referenceNumber }] : []),
-    { label: "วันที่โอน", value: fmtDate(receipt.paymentDate) },
-  ];
+  const poText = receipt.poNumbers.join(", ");
+  const blankRows = MIN_ROWS - 1;
 
   return (
     <>
@@ -81,10 +88,8 @@ export default function PaymentReceiptDocument({ receipt }: PaymentReceiptProps)
             width: 210mm !important;
             margin: 0 !important;
           }
-          #payment-receipt-print-area.pr-page {
-            box-shadow: none !important;
-            min-height: 0 !important;
-          }
+          #payment-receipt-print-area.pr-page { box-shadow: none !important; }
+          .pr-page * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
 
@@ -93,161 +98,174 @@ export default function PaymentReceiptDocument({ receipt }: PaymentReceiptProps)
         className="pr-page"
         style={{
           position: "relative",
+          display: "flex",
+          flexDirection: "column",
           backgroundColor: "#ffffff",
           color: INK,
           width: "210mm",
           minHeight: "297mm",
-          padding: "14mm 16mm 16mm",
-          borderTop: `4px solid ${GREEN}`,
-          fontSize: "13px",
-          lineHeight: "1.6",
+          padding: "16mm 15mm 14mm",
+          fontSize: "12px",
+          lineHeight: "1.55",
           boxSizing: "border-box",
           margin: "0 auto",
           boxShadow: "0 4px 24px rgba(0,0,0,0.10)",
         }}
       >
-        {/* ── Header ──────────────────────────────────────────────── */}
-        <div style={{
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          paddingBottom: "14px",
-          borderBottom: `2px solid ${GREEN}`,
-          marginBottom: "20px",
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        {/* ── Header: company · title + PAID stamp ────────────────── */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
+          <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
             <div style={{
-              width: "50px", height: "50px",
-              border: `2px dashed ${GREEN}`,
-              borderRadius: "10px",
+              width: "46px", height: "46px", flexShrink: 0,
+              border: `1px solid ${LINE}`, borderRadius: "4px",
               display: "flex", alignItems: "center", justifyContent: "center",
-              color: GREEN, fontSize: "9px", textAlign: "center", fontWeight: 600,
+              color: FAINT, fontSize: "8.5px", fontWeight: 600,
             }}>LOGO</div>
             <div>
-              <p style={{ color: GREEN, fontSize: "9px", letterSpacing: "0.18em", textTransform: "uppercase", margin: 0, fontWeight: 700 }}>บริษัท / Company</p>
-              <p style={{ color: INK, fontSize: "18px", fontWeight: 800, margin: "3px 0 0" }}>หจก.แพร่สงวนพาณิชย์</p>
-              <p style={{ color: MUTED, fontSize: "10.5px", margin: "5px 0 0", lineHeight: "1.6" }}>
-                38/10 ม.3 ต.ทุ่งกวาว อ.เมือง จ.แพร่ 54000
-              </p>
-              <p style={{ color: FAINT, fontSize: "9.5px", margin: "1px 0 0" }}>
-                โทร. 093-1625696 &nbsp;|&nbsp; เลขภาษี: 0543543000476
+              <p style={{ fontSize: "15px", fontWeight: 800, margin: 0 }}>{COMPANY.name}</p>
+              <p style={{ color: MUTED, fontSize: "10.5px", margin: "2px 0 0" }}>{COMPANY.address}</p>
+              <p style={{ color: MUTED, fontSize: "10.5px", margin: 0 }}>
+                โทร {COMPANY.phone} · เลขประจำตัวผู้เสียภาษี {COMPANY.taxId}
               </p>
             </div>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <p style={{ color: GREEN, fontSize: "26px", fontWeight: 800, margin: 0, letterSpacing: "0.04em" }}>ใบเสร็จรับเงิน</p>
-            <p style={{ color: FAINT, fontSize: "9.5px", letterSpacing: "0.22em", margin: "2px 0 0", fontWeight: 600 }}>PAYMENT RECEIPT</p>
-            <p style={{ color: INK, fontSize: "12px", letterSpacing: "0.04em", margin: "8px 0 0", fontWeight: 700 }}>
-              เลขที่ {receipt.proofNumber}
-            </p>
+          <div style={{ textAlign: "right", flexShrink: 0 }}>
+            <p style={{ color: ORANGE, fontSize: "30px", fontWeight: 700, margin: 0, lineHeight: 1.1 }}>ใบเสร็จรับเงิน</p>
+            <p style={{ color: MUTED, fontSize: "9.5px", letterSpacing: "0.28em", margin: "4px 0 0", fontWeight: 600 }}>RECEIPT</p>
+            <span style={{
+              display: "inline-block", marginTop: "6px", transform: "rotate(-4deg)",
+              border: `1.5px solid ${ORANGE}`, color: ORANGE, borderRadius: "3px",
+              padding: "1px 10px", fontSize: "10.5px", fontWeight: 800, letterSpacing: "0.08em",
+            }}>ชำระแล้ว · PAID</span>
           </div>
         </div>
+        <div style={{ height: "2px", background: ORANGE, margin: "12px 0 18px" }} />
 
-        {/* ── From + amount ───────────────────────────────────────── */}
-        <div style={{ display: "grid", gridTemplateColumns: "1.35fr 1fr", gap: "14px", marginBottom: "20px" }}>
-
-          {/* From + references */}
-          <div style={{ border: `1px solid ${LINE}`, borderRadius: "12px", padding: "16px 18px" }}>
-            <p style={{ color: FAINT, fontSize: "9px", textTransform: "uppercase", letterSpacing: "0.14em", margin: "0 0 6px", fontWeight: 700 }}>รับจาก / From</p>
-            <p style={{ color: INK, fontWeight: 700, fontSize: "15px", margin: "0 0 2px" }}>{receipt.customerName}</p>
-            <p style={{ color: MUTED, fontSize: "11px", margin: 0 }}>{receipt.customerEmail}</p>
-
-            <div style={{ borderTop: `1px dashed ${LINE}`, margin: "12px 0 0", paddingTop: "10px", display: "flex", flexDirection: "column", gap: "6px" }}>
-              {references.map(({ label, value }) => (
-                <div key={label} style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", gap: "10px" }}>
-                  <span style={{ color: FAINT, flexShrink: 0 }}>{label}</span>
-                  <span style={{ color: INK, fontWeight: 600, textAlign: "right" }}>{value}</span>
-                </div>
-              ))}
-            </div>
+        {/* ── Received from · receipt details ─────────────────────── */}
+        <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: "12px", marginBottom: "16px" }}>
+          <div style={{ border: `1px solid ${LINE}`, padding: "12px 14px" }}>
+            <p style={label}>ได้รับเงินจาก / RECEIVED FROM</p>
+            <p style={{ fontSize: "14px", fontWeight: 700, margin: "4px 0 0" }}>{receipt.customerName}</p>
+            <p style={{ color: MUTED, fontSize: "11px", margin: "2px 0 0" }}>{receipt.customerEmail}</p>
           </div>
-
-          {/* Amount received — outlined card */}
-          <div style={{
-            borderRadius: "12px",
-            border: `2px solid ${GREEN}`,
-            backgroundColor: TINT,
-            padding: "16px 18px",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-          }}>
-            <div>
-              {/* paid badge */}
-              <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
-                <span style={{
-                  display: "inline-flex", alignItems: "center", justifyContent: "center",
-                  width: "18px", height: "18px", borderRadius: "50%",
-                  border: `1.5px solid ${GREEN2}`, color: GREEN2, fontSize: "11px", fontWeight: 800,
-                }}>✓</span>
-                <span style={{ color: GREEN2, fontWeight: 700, fontSize: "11px", letterSpacing: "0.04em" }}>รับชำระเงินแล้ว</span>
+          <div style={{ background: TINT, padding: "12px 14px", display: "flex", flexDirection: "column", gap: "4px" }}>
+            {[
+              { k: "เลขที่ใบเสร็จ", v: receipt.proofNumber },
+              { k: "วันที่", v: fmtDate(receipt.approvedAt) },
+              { k: "อ้างอิงใบวางบิล", v: receipt.billingNumber },
+              ...(poText && poText !== receipt.billingNumber ? [{ k: "เลขที่ PO", v: poText }] : []),
+            ].map(({ k, v }) => (
+              <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: "10px", fontSize: "11.5px" }}>
+                <span style={{ color: MUTED, flexShrink: 0 }}>{k}</span>
+                <span style={{ fontWeight: 700, textAlign: "right" }}>{v}</span>
               </div>
-              <p style={{ color: GREEN, fontSize: "9.5px", textTransform: "uppercase", letterSpacing: "0.14em", margin: 0, fontWeight: 700 }}>ยอดที่รับชำระ</p>
-              <p style={{ color: GREEN, fontSize: "30px", fontWeight: 800, margin: "2px 0 0" }}>
-                {fmt(receipt.amount)} <span style={{ fontSize: "16px", fontWeight: 700 }}>฿</span>
-              </p>
-            </div>
-            <div style={{ marginTop: "12px", borderTop: `1px solid ${GREEN}`, paddingTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <span style={{ color: MUTED, fontSize: "10.5px" }}>วันที่อนุมัติ</span>
-              <span style={{ color: INK, fontSize: "12.5px", fontWeight: 700 }}>{fmtDate(receipt.approvedAt)}</span>
-            </div>
+            ))}
           </div>
         </div>
 
-        {/* ── Line item table ─────────────────────────────────────── */}
-        <table style={{ width: "100%", borderCollapse: "collapse", marginBottom: "16px" }}>
+        {/* ── Line items ──────────────────────────────────────────── */}
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
           <thead>
-            <tr style={{ backgroundColor: TINT }}>
-              <th style={{ padding: "11px 14px", textAlign: "left", fontWeight: 700, fontSize: "12px", color: GREEN, borderTop: `2px solid ${GREEN}`, borderBottom: `2px solid ${GREEN}` }}>รายการ</th>
-              <th style={{ padding: "11px 14px", textAlign: "right", fontWeight: 700, fontSize: "12px", color: GREEN, width: "30%", borderTop: `2px solid ${GREEN}`, borderBottom: `2px solid ${GREEN}` }}>จำนวนเงิน (บาท)</th>
+            <tr style={{ background: ORANGE, color: "#ffffff" }}>
+              {[
+                { t: "ลำดับ", w: "9%", a: "center" as const },
+                { t: "รายการ", w: "auto", a: "left" as const },
+                { t: "จำนวน", w: "11%", a: "center" as const },
+                { t: "ราคา/หน่วย", w: "17%", a: "right" as const },
+                { t: "จำนวนเงิน (บาท)", w: "19%", a: "right" as const },
+              ].map((h) => (
+                <th key={h.t} style={{ ...cell, padding: "9px 10px", textAlign: h.a, width: h.w, fontWeight: 700 }}>{h.t}</th>
+              ))}
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td style={{ padding: "12px 14px", borderBottom: `1px solid ${LINE}` }}>
-                <p style={{ margin: 0, fontWeight: 700, fontSize: "13px", color: INK }}>{receipt.proofNumber}</p>
-                <p style={{ margin: "3px 0 0", fontSize: "11px", color: MUTED }}>
-                  ค่าสินค้า/บริการ{receipt.installmentNumber && receipt.installmentNumber > 1 ? ` (งวดที่ ${receipt.installmentNumber})` : ""}
-                </p>
+            <tr style={{ borderBottom: `1px solid ${LINE}` }}>
+              <td style={{ ...cell, textAlign: "center", color: MUTED }}>1</td>
+              <td style={cell}>
+                <span style={{ fontWeight: 600 }}>ค่าสินค้า/บริการ ตามใบวางบิล {receipt.billingNumber}</span>
+                {receipt.installmentNumber && receipt.installmentNumber > 1 && (
+                  <span style={{ color: MUTED }}> (งวดที่ {receipt.installmentNumber})</span>
+                )}
               </td>
-              <td style={{ padding: "12px 14px", textAlign: "right", borderBottom: `1px solid ${LINE}`, fontWeight: 600, fontSize: "14px", color: INK }}>
-                {fmt(receipt.amount)}
-              </td>
+              <td style={{ ...cell, textAlign: "center" }}>1</td>
+              <td style={{ ...cell, textAlign: "right" }}>{fmt(receipt.amount)}</td>
+              <td style={{ ...cell, textAlign: "right", fontWeight: 600 }}>{fmt(receipt.amount)}</td>
             </tr>
+            {Array.from({ length: blankRows }, (_, j) => {
+              const i = j + 1;
+              return (
+                <tr key={`blank-${i}`} style={{ background: i % 2 ? ZEBRA : "#ffffff", borderBottom: `1px solid ${LINE}` }}>
+                  <td style={{ ...cell, textAlign: "center", color: FAINT }}>{i + 1}</td>
+                  <td style={cell} /><td style={cell} /><td style={cell} />
+                  <td style={cell}>&nbsp;</td>
+                </tr>
+              );
+            })}
           </tbody>
-          <tfoot>
-            <tr>
-              <td style={{ padding: "12px 14px", color: GREEN, fontWeight: 700, fontSize: "13px", textAlign: "right", borderTop: `2px solid ${GREEN}` }}>
-                ยอดรวมทั้งสิ้น
-              </td>
-              <td style={{ padding: "12px 14px", textAlign: "right", color: GREEN, fontWeight: 800, fontSize: "15px", borderTop: `2px solid ${GREEN}` }}>
-                {fmt(receipt.amount)} ฿
-              </td>
-            </tr>
-          </tfoot>
         </table>
 
-        {/* ── Signatures ──────────────────────────────────────────── */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "48px", marginTop: "30px" }}>
-          {[
-            { role: "ผู้รับเงิน / Receiver", name: "หจก.แพร่สงวนพาณิชย์" },
-            { role: "ผู้ชำระเงิน / Payer", name: receipt.customerName },
-          ].map(({ role, name }) => (
-            <div key={role} style={{ textAlign: "center" }}>
-              <div style={{ height: "44px" }} />
-              <div style={{ borderBottom: `1px dashed ${FAINT}`, marginBottom: "8px" }} />
-              <p style={{ fontSize: "11px", color: INK, fontWeight: 600, margin: "0 0 2px" }}>{role}</p>
-              <p style={{ fontSize: "11px", color: MUTED, margin: "2px 0" }}>( {name} )</p>
-              <p style={{ fontSize: "10px", color: FAINT, margin: "6px 0 0" }}>วันที่ ....../....../........</p>
+        {/* ── Amount in words · totals ────────────────────────────── */}
+        <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: "12px", marginTop: "14px", alignItems: "start" }}>
+          <div style={{ border: `1px solid ${LINE}`, padding: "10px 14px" }}>
+            <p style={label}>จำนวนเงินเป็นตัวอักษร</p>
+            <p style={{ margin: "3px 0 0", fontWeight: 600 }}>({bahtText(receipt.amount)})</p>
+          </div>
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 10px", fontSize: "11.5px" }}>
+              <span style={{ color: MUTED }}>รวมเป็นเงิน</span>
+              <span style={{ fontWeight: 600 }}>{fmt(receipt.amount)}</span>
             </div>
-          ))}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "6px", padding: "9px 12px", background: ORANGE, color: "#ffffff" }}>
+              <span style={{ fontWeight: 700, fontSize: "13px" }}>รวมทั้งสิ้น</span>
+              <span style={{ fontWeight: 800, fontSize: "15px" }}>{fmt(receipt.amount)}</span>
+            </div>
+          </div>
         </div>
 
-        {/* ── Footer note ─────────────────────────────────────────── */}
-        <div style={{ marginTop: "28px", paddingTop: "12px", borderTop: `1px dashed ${LINE}`, textAlign: "center" }}>
-          <p style={{ fontSize: "10.5px", color: FAINT, margin: 0 }}>
-            ขอบคุณที่ใช้บริการ — เอกสารนี้ออกโดยระบบอัตโนมัติ
+        {/* ── Note ────────────────────────────────────────────────── */}
+        <div style={{ marginTop: "12px" }}>
+          <p style={{ fontSize: "11px", fontWeight: 700, margin: 0 }}>หมายเหตุ</p>
+          <p style={{ color: MUTED, fontSize: "11px", margin: "1px 0 0" }}>
+            ได้รับชำระเงินเรียบร้อยแล้ว — อนุมัติเมื่อ {fmtDate(receipt.approvedAt)} · เอกสารนี้ออกโดยระบบอัตโนมัติ
           </p>
+        </div>
+
+        {/* ── Paid by ─────────────────────────────────────────────── */}
+        <div style={{ background: TINT, marginTop: "14px", padding: "10px 14px" }}>
+          <p style={label}>ชำระโดย / PAYMENT METHOD</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "22px", margin: "6px 0 4px", fontSize: "11.5px" }}>
+            {METHODS.map((m) => {
+              const on = m.key === receipt.paymentMethod;
+              return (
+                <span key={m.key} style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontWeight: on ? 700 : 400 }}>
+                  <span style={{
+                    width: "12px", height: "12px", border: `1px solid ${on ? ORANGE : FAINT}`,
+                    display: "inline-flex", alignItems: "center", justifyContent: "center",
+                    color: ORANGE, fontSize: "10px", fontWeight: 800, lineHeight: 1,
+                  }}>{on ? "✓" : ""}</span>
+                  {m.label}
+                </span>
+              );
+            })}
+          </div>
+          <p style={{ color: MUTED, fontSize: "11px", margin: 0 }}>
+            ธนาคาร {receipt.bankName || "-"} · เลขที่เช็ค / อ้างอิงการโอน {receipt.referenceNumber || "-"} · วันที่ {fmtDate(receipt.paymentDate)}
+          </p>
+        </div>
+
+        {/* ── Signatures (pinned to the bottom of the page) ───────── */}
+        <div style={{ marginTop: "auto", paddingTop: "40px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "48px" }}>
+          {[
+            { role: "ผู้จ่ายเงิน", name: receipt.customerName },
+            { role: "ผู้รับเงิน", name: COMPANY.name },
+          ].map(({ role, name }) => (
+            <div key={role} style={{ textAlign: "center" }}>
+              <div style={{ borderTop: `1px solid ${FAINT}`, marginBottom: "6px" }} />
+              <p style={{ fontSize: "11.5px", fontWeight: 700, margin: 0 }}>{role}</p>
+              <p style={{ fontSize: "10.5px", color: MUTED, margin: "1px 0 0" }}>( {name} )</p>
+              <p style={{ fontSize: "10.5px", color: MUTED, margin: "2px 0 0" }}>วันที่ ____/____/______</p>
+            </div>
+          ))}
         </div>
       </div>
     </>
