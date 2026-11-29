@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import PaymentHistoryTimeline, { HistoryEntry } from "./PaymentHistoryTimeline";
-import PaymentStatusBadge from "./PaymentStatusBadge";
+import { useRouter } from "next/navigation";
+import type { HistoryEntry } from "./PaymentHistoryTimeline";
 import PaymentReceiptDocument from "./PaymentReceiptDocument";
 import type { PaymentReceiptProps } from "./PaymentReceiptDocument";
 
@@ -21,6 +21,7 @@ interface Proof {
   bankName: string;
   referenceNumber: string;
   reviewedAt: string | null;
+  rejectionReason?: string;
   installmentNumber: number;
   history: HistoryEntry[];
   createdAt: string;
@@ -45,11 +46,50 @@ function IconPrint() {
 
 function IconClose() {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" className="w-4 h-4">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" className="w-5 h-5">
       <path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
     </svg>
   );
 }
+
+function IconCheck() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="w-6 h-6">
+      <path strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" d="M5 12l5 5L20 7" />
+    </svg>
+  );
+}
+
+function IconReceipt() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="w-3.5 h-3.5">
+      <path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6" />
+    </svg>
+  );
+}
+
+function IconArrow() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" className="w-4 h-4">
+      <path strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 12h14M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+// status chip: amber = waiting for review, green = approved, red = rejected
+const STATUS: Record<string, { label: string; chip: string; dot: string }> = {
+  pending:  { label: "รอตรวจสอบ",  chip: "bg-warning/15 text-base-content/80", dot: "bg-warning" },
+  approved: { label: "อนุมัติแล้ว", chip: "bg-success/10 text-success",         dot: "bg-success" },
+  rejected: { label: "ไม่อนุมัติ",   chip: "bg-error/10 text-error",             dot: "bg-error" },
+};
+
+// per-proof timeline — same actions PaymentHistoryTimeline knows
+const ACTION_LABEL: Record<string, string> = {
+  submitted: "ส่งหลักฐาน", resubmitted: "ส่งใหม่", approved: "อนุมัติ", rejected: "ไม่อนุมัติ",
+};
+const ACTION_DOT: Record<string, string> = {
+  submitted: "bg-base-content/30", resubmitted: "bg-warning", approved: "bg-success", rejected: "bg-error",
+};
 
 interface Props {
   billingKey: string;
@@ -61,7 +101,11 @@ interface Props {
 const fmtBaht = (n: number) =>
   n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+const fmtDateTime = (d: string) =>
+  new Date(d).toLocaleString("th-TH", { year: "2-digit", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 export default function PaymentHistoryModal({ billingKey, isGroup, label, onClose }: Props) {
+  const router = useRouter();
   const [loading, setLoading]         = useState(true);
   const [proofs, setProofs]           = useState<Proof[]>([]);
   const [billingTotal, setBillingTotal] = useState(0);
@@ -99,111 +143,214 @@ export default function PaymentHistoryModal({ billingKey, isGroup, label, onClos
     return () => { cancelled = true; };
   }, [billingKey, isGroup]);
 
-  const totalPaid    = proofs.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
-  const remaining    = billingTotal > 0 ? Math.max(0, billingTotal - totalPaid) : 0;
-  const paidPct      = billingTotal > 0 ? Math.min(100, Math.round((totalPaid / billingTotal) * 100)) : 0;
-  const isFullyPaid  = billingTotal > 0 && remaining === 0;
+  // Esc closes — the receipt viewer on top closes first
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (viewingProof) setViewingProof(null);
+      else onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [viewingProof, onClose]);
 
-  const mergedTimeline = proofs
-    .flatMap((p) => p.history ?? [])
-    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+  // ── amounts: only approved proofs count as paid; pending ones are already sent ──
+  const totalPaid    = proofs.filter((p) => p.status === "approved").reduce((s, p) => s + p.amount, 0);
+  const totalPending = proofs.filter((p) => p.status === "pending").reduce((s, p) => s + p.amount, 0);
+  const remaining    = billingTotal > 0 ? Math.max(0, billingTotal - totalPaid) : 0;
+  const toPay        = Math.max(0, remaining - totalPending); // still to transfer — never ask to pay twice
+  const isFullyPaid  = billingTotal > 0 && remaining === 0;
+  const paidPct      = billingTotal > 0 ? Math.min(100, (totalPaid / billingTotal) * 100) : 0;
+  const pendingPct   = billingTotal > 0 ? Math.min(100 - paidPct, (totalPending / billingTotal) * 100) : 0;
+  const payHref      = `/Client/payment/${billingKey}${isGroup ? "" : "?t=po"}`; // same target as the dashboard card
 
   return (
     <>
-    <dialog className="modal modal-open">
-      <div className="modal-box max-w-2xl">
+    {/* phone: bottom sheet · bigger screens: centred box */}
+    <dialog className="modal modal-open modal-bottom sm:modal-middle" aria-labelledby="pay-history-title">
+      <div className="modal-box relative flex max-h-[92vh] max-w-lg flex-col overflow-hidden p-0 sm:rounded-3xl">
 
         {/* Header */}
-        <div className="flex items-start justify-between mb-4">
-          <div>
-            <h3 className="font-bold text-lg">ประวัติการชำระเงิน</h3>
-            <p className="text-xs text-base-content/50 mt-0.5">{label}</p>
+        <div className="flex items-start justify-between gap-4 px-6 pb-2 pt-5 sm:pt-6">
+          <span className="absolute left-1/2 top-2 h-1 w-10 -translate-x-1/2 rounded-full bg-base-300 sm:hidden" />
+          <div className="min-w-0">
+            <h3 id="pay-history-title" className="text-lg font-medium">ประวัติการชำระเงิน</h3>
+            <p className="mt-0.5 truncate text-sm text-base-content/55">{label}</p>
           </div>
-          <button className="btn btn-sm btn-circle btn-ghost" onClick={onClose} aria-label="ปิด">✕</button>
+          <button className="btn btn-ghost btn-circle -mr-2 shrink-0" onClick={onClose} aria-label="ปิด">
+            <IconClose />
+          </button>
         </div>
 
-        {loading ? (
-          <div className="flex justify-center py-12">
-            <span className="loading loading-spinner loading-lg text-primary" />
-          </div>
-        ) : proofs.length === 0 ? (
-          <p className="text-sm text-base-content/50 text-center py-12">ยังไม่มีประวัติการชำระเงิน</p>
-        ) : (
-          <div className="space-y-5">
-
-            {/* Summary */}
-            {billingTotal > 0 && (
-              <div className="bg-base-200 rounded-xl p-4 space-y-2.5">
-                <div className="flex justify-between text-xs text-base-content/50">
-                  <span>ความคืบหน้า</span>
-                  <span className="font-medium">{paidPct}%</span>
-                </div>
-                <progress
-                  className={`progress w-full h-2.5 ${isFullyPaid ? "progress-success" : "progress-warning"}`}
-                  value={totalPaid}
-                  max={billingTotal}
-                />
-                <div className="flex justify-between items-center text-sm pt-1">
-                  <span className="text-base-content/60">ยอดรวม</span>
-                  <span className="font-medium tabular-nums">{fmtBaht(billingTotal)} ฿</span>
-                </div>
-                <div className="flex justify-between items-center text-sm">
-                  <span className="text-base-content/60">ชำระแล้ว</span>
-                  <span className="font-medium text-success tabular-nums">−{fmtBaht(totalPaid)} ฿</span>
-                </div>
-                <div className="divider my-0" />
-                <div className="flex justify-between items-center">
-                  <span className="font-semibold text-sm">คงเหลือ</span>
-                  <span className={`text-xl font-bold tabular-nums ${isFullyPaid ? "text-success" : "text-warning"}`}>
-                    {fmtBaht(remaining)} ฿
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Proof list */}
-            <div>
-              <p className="text-xs font-semibold text-base-content/50 uppercase tracking-wider mb-2">
-                การส่งหลักฐาน ({proofs.length})
-              </p>
-              <div className="space-y-2">
-                {proofs.map((proof) => (
-                  <div key={proof._id} className="flex items-center justify-between gap-3 bg-base-200/60 rounded-xl px-4 py-2.5">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-8 h-8 rounded-full bg-base-100 flex items-center justify-center text-xs font-bold shrink-0">
-                        {proof.installmentNumber}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium leading-tight truncate">{proof.proofNumber}</p>
-                        <p className="text-xs text-base-content/50 mt-0.5 tabular-nums">{fmtBaht(proof.amount)} ฿</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <PaymentStatusBadge status={proof.status as "pending" | "approved" | "rejected"} size="sm" />
-                      {proof.status === "approved" && (
-                        <button
-                          className="btn btn-success btn-xs btn-square"
-                          title="ดูใบเสร็จ"
-                          onClick={() => setViewingProof(proof)}
-                        >
-                          <IconEye />
-                        </button>
+        {/* Body (scrolls) */}
+        <div className="flex-1 overflow-y-auto px-6 pb-6">
+          {loading ? (
+            <div className="flex justify-center py-12">
+              <span className="loading loading-spinner loading-lg text-primary" />
+            </div>
+          ) : proofs.length === 0 ? (
+            <p className="mt-3 rounded-2xl border border-dashed border-base-300 px-4 py-8 text-center text-sm text-base-content/55">
+              ยังไม่มีประวัติการชำระเงิน
+            </p>
+          ) : (
+            <>
+              {/* Summary — "what's left to pay" matters most, so it's the biggest number */}
+              {billingTotal > 0 && (
+                <div className="mt-3 rounded-2xl border border-base-300 bg-base-100 p-5">
+                  <div className="flex items-end justify-between gap-3">
+                    <div>
+                      <p className="text-sm text-base-content/55">{isFullyPaid || toPay === 0 ? "สถานะ" : "ยอดคงเหลือ"}</p>
+                      {isFullyPaid ? (
+                        <p className="mt-1 flex items-center gap-2 text-2xl font-medium text-success">
+                          <IconCheck /> ชำระครบแล้ว
+                        </p>
+                      ) : toPay === 0 ? (
+                        <p className="mt-1 text-2xl font-medium text-warning">รอตรวจสอบยอดสุดท้าย</p>
+                      ) : (
+                        <p className="mt-1 text-[32px] font-medium leading-none tracking-tight tabular-nums">
+                          {fmtBaht(toPay)} <span className="text-lg font-normal text-base-content/55">฿</span>
+                        </p>
                       )}
                     </div>
+                    <p className="pb-0.5 text-sm text-base-content/55 tabular-nums">{Math.round(paidPct)}%</p>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* Timeline */}
-            <div>
-              <p className="text-xs font-semibold text-base-content/50 uppercase tracking-wider mb-2">ไทม์ไลน์</p>
-              <PaymentHistoryTimeline history={mergedTimeline} />
-            </div>
+                  {/* progress: solid = approved, striped = waiting for review */}
+                  <div
+                    className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-base-200"
+                    role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(paidPct)}
+                  >
+                    <div className="h-full bg-success transition-all duration-500" style={{ width: `${paidPct}%` }} />
+                    {pendingPct > 0 && (
+                      <div
+                        className="h-full bg-warning/70"
+                        style={{
+                          width: `${pendingPct}%`,
+                          backgroundImage: "repeating-linear-gradient(45deg, rgba(255,255,255,.5) 0 4px, transparent 4px 8px)",
+                        }}
+                      />
+                    )}
+                  </div>
 
+                  <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                    <dt className="text-base-content/55">ยอดรวม</dt>
+                    <dd className="text-right tabular-nums">{fmtBaht(billingTotal)} ฿</dd>
+                    <dt className="flex items-center gap-1.5 text-base-content/55">
+                      <span className="h-2 w-2 rounded-full bg-success" /> ชำระแล้ว
+                    </dt>
+                    <dd className="text-right tabular-nums">{fmtBaht(totalPaid)} ฿</dd>
+                    {totalPending > 0 && (
+                      <>
+                        <dt className="flex items-center gap-1.5 text-base-content/55">
+                          <span className="h-2 w-2 rounded-full bg-warning/70" /> รอตรวจสอบ
+                        </dt>
+                        <dd className="text-right tabular-nums">{fmtBaht(totalPending)} ฿</dd>
+                      </>
+                    )}
+                  </dl>
+                </div>
+              )}
+
+              {/* Proofs — each carries its own timeline (replaces the separate merged timeline) */}
+              <h4 className="mb-3 mt-6 text-sm font-medium">
+                รายการชำระ <span className="font-normal text-base-content/40">{proofs.length}</span>
+              </h4>
+              <ul className="space-y-3">
+                {proofs.map((proof) => {
+                  const st = STATUS[proof.status] ?? STATUS.pending;
+                  const history = [...(proof.history ?? [])].sort(
+                    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+                  );
+                  const reasonShown = history.some((h) => h.action === "rejected" && h.note);
+                  return (
+                    <li key={proof._id} className="rounded-2xl border border-base-300 bg-base-100 p-4">
+                      <div className="flex items-start gap-3">
+                        <span
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-base-200 text-xs font-medium text-base-content/60"
+                          title={`งวดที่ ${proof.installmentNumber}`}
+                        >
+                          {proof.installmentNumber}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <p className="truncate text-sm font-medium">{proof.proofNumber}</p>
+                            <p className="shrink-0 text-sm font-medium tabular-nums">{fmtBaht(proof.amount)} ฿</p>
+                          </div>
+                          <span className={`mt-1 inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs ${st.chip}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
+                            {st.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      {history.length > 0 && (
+                        <ol className="ml-[18px] mt-3 space-y-2 border-l border-base-300 pl-[22px] text-xs text-base-content/60">
+                          {history.map((h, i) => (
+                            <li key={i} className="relative">
+                              <span className={`absolute -left-[26px] top-1 h-2 w-2 rounded-full ring-2 ring-base-100 ${ACTION_DOT[h.action] ?? "bg-base-300"}`} />
+                              {ACTION_LABEL[h.action] ?? h.action}
+                              {h.actorName && ` · ${h.actorName}`}
+                              <span className="text-base-content/40"> · {fmtDateTime(h.timestamp)}</span>
+                              {h.amount != null && <span className="text-base-content/40"> · {fmtBaht(h.amount)} ฿</span>}
+                              {h.note && (
+                                <span className={`mt-0.5 block ${h.action === "rejected" ? "text-error" : "italic text-base-content/50"}`}>
+                                  {h.action === "rejected" ? `เหตุผล: ${h.note}` : h.note}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                      {proof.status === "rejected" && proof.rejectionReason && !reasonShown && (
+                        <p className="mt-2 text-xs text-error">เหตุผล: {proof.rejectionReason}</p>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <a
+                          href={`/api/payment-proof/file?id=${proof._id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn btn-sm h-9 min-h-9 rounded-full border-base-300 bg-transparent font-normal gap-1.5 shadow-none hover:bg-base-200"
+                        >
+                          <IconEye /> ดูหลักฐาน
+                        </a>
+                        {proof.status === "approved" && (
+                          <button
+                            type="button"
+                            className="btn btn-sm h-9 min-h-9 rounded-full border-success/30 bg-success/10 text-success font-normal gap-1.5 shadow-none hover:bg-success/15"
+                            onClick={() => setViewingProof(proof)}
+                          >
+                            <IconReceipt /> ดูใบเสร็จ
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+
+        {/* Footer — stays at the bottom while the list scrolls */}
+        {!loading && billingTotal > 0 && !isFullyPaid && (
+          <div className="border-t border-base-300 bg-base-100 px-6 py-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+            {toPay > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary h-12 w-full rounded-full font-medium gap-2"
+                onClick={() => router.push(payHref)}
+              >
+                ชำระส่วนที่เหลือ {fmtBaht(toPay)} ฿ <IconArrow />
+              </button>
+            )}
+            {totalPending > 0 && (
+              <p className={`text-center text-xs text-base-content/55 ${toPay > 0 ? "mt-2" : ""}`}>
+                ยอด {fmtBaht(totalPending)} ฿ กำลังรอตรวจสอบ ไม่ต้องชำระซ้ำ
+              </p>
+            )}
           </div>
         )}
-
       </div>
 
       <div className="modal-backdrop" onClick={onClose} />
