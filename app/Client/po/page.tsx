@@ -1,5 +1,6 @@
 "use client";
 import { JSX, useCallback, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 
@@ -283,8 +284,7 @@ export default function ClientPOPage(): JSX.Element {
 
   useEffect(() => {
     if (view !== "history") return;
-    const id = setInterval(() => !document.hidden && fetchOrders(true), 8000);
-    return () => clearInterval(id);
+    return poll(() => fetchOrders(true), 20000);
   }, [view, fetchOrders]);
 
   const handleFile = (f: File) => {

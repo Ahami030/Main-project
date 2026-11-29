@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import UploadForCustomerModal from "@/components/admin/UploadForCustomerModal";
@@ -108,8 +109,7 @@ export default function RFQListPage() {
   useEffect(() => { fetchData(); }, [fetchData]);
   // silent refresh so "👤 … กำลังทำ" and new jobs show up without a reload
   useEffect(() => {
-    const iv = setInterval(() => !document.hidden && fetchData(true), PRESENCE_HEARTBEAT_MS);
-    return () => clearInterval(iv);
+    return poll(() => fetchData(true), PRESENCE_HEARTBEAT_MS);
   }, [fetchData]);
 
   const sessionUser = session?.user as { role?: string; permissions?: string[] } | undefined;

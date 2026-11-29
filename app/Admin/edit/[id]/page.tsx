@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import ChatFileAttachment from "@/components/chat/ChatFileAttachment";
 import QuotationPreviewModal from "@/components/QuotationPreviewModal";
 import { PRESENCE_HEARTBEAT_MS, type Editor } from "@/lib/presence";
@@ -382,8 +383,7 @@ export default function EditPage() {
       finally { setLoadingUsers(false); }
     };
     load();
-    const iv = setInterval(() => !document.hidden && load(), 3000);
-    return () => clearInterval(iv);
+    return poll(() => load(), 3000);
   }, []);
 
   // Reset on user switch
@@ -415,8 +415,7 @@ export default function EditPage() {
   useEffect(() => {
     if (!selectedUserId) return;
     loadChats();
-    const iv = setInterval(() => !document.hidden && loadChats(), 2000);
-    return () => clearInterval(iv);
+    return poll(() => loadChats(), 2000);
   }, [selectedUserId]);
 
   // Auto-scroll — only fires when message count actually increases

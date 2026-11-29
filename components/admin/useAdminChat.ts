@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { poll } from '@/lib/poll';
 import type { RfqDoc } from '@/components/admin/ChatRfqSidebar';
 
 // useLayoutEffect on the client (scroll before paint = no visible jump), useEffect on the
@@ -75,8 +76,8 @@ export function useAdminChat(opts: { enabled?: boolean; onRfqCount?: (n: number)
       } catch {}
     };
     fetchUsers();
-    const iv = setInterval(() => !document.hidden && fetchUsers(), 3000);
-    return () => { cancelled = true; clearInterval(iv); };
+    const stop = poll(fetchUsers, 3000);
+    return () => { cancelled = true; stop(); };
   }, [enabled]);
 
   // poll messages (1s) for the active user — cancelled flag drops stale writes on rapid switching
@@ -99,8 +100,8 @@ export function useAdminChat(opts: { enabled?: boolean; onRfqCount?: (n: number)
       } catch {}
     };
     fetchMessages();
-    const iv = setInterval(() => !document.hidden && fetchMessages(), 1000);
-    return () => { cancelled = true; clearInterval(iv); };
+    const stop = poll(fetchMessages, 1000);
+    return () => { cancelled = true; stop(); };
   }, [activeUserId]);
 
   // fetch RFQ for the active user

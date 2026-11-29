@@ -2,6 +2,7 @@
 
 import { useSession } from "next-auth/react";
 import { useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useRouter } from "next/navigation";
 import QuotationDocument, { RFQData } from "@/components/QuotationDocument";
 import ChatFileAttachment from "@/components/chat/ChatFileAttachment";
@@ -91,8 +92,7 @@ export default function DocumentChatPage() {
         })
         .finally(() => setRfqLoading(false));
     load();
-    const iv = setInterval(() => !document.hidden && load(), 10000);
-    return () => clearInterval(iv);
+    return poll(() => load(), 10000);
   }, [USER_ID, rfqNumber]);
 
   // ── Chat ────────────────────────────────────────────────────
@@ -202,8 +202,7 @@ export default function DocumentChatPage() {
   useEffect(() => {
     if (!USER_ID) return;
     loadChats();
-    const interval = setInterval(() => !document.hidden && loadChats(), 1000);
-    return () => clearInterval(interval);
+    return poll(() => loadChats(), 1000);
   }, [USER_ID]);
 
   const scrollToBottom = () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import PaymentStatusBadge from "@/components/payment/PaymentStatusBadge";
@@ -60,8 +61,7 @@ export default function AdminPaymentsListPage() {
 
   useEffect(() => { fetchProofs(); }, [fetchProofs]);
   useEffect(() => {
-    const id = setInterval(() => !document.hidden && fetchProofs(true), 10000);
-    return () => clearInterval(id);
+    return poll(() => fetchProofs(true), 10000);
   }, [fetchProofs]);
 
   useEffect(() => {

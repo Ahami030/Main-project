@@ -4,6 +4,7 @@ import { JSX, useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { formatDue } from "@/lib/dueDate";
+import { poll } from "@/lib/poll";
 import { setPendingUpload } from "@/lib/pendingUpload";
 import QuotationDocument, { RFQData } from "@/components/QuotationDocument";
 import BillingNoteDocument from "@/components/BillingNoteDocument";
@@ -256,44 +257,29 @@ export default function Page(): JSX.Element {
   const email = session?.user?.email ?? "";
   const uid   = (session?.user as { id?: string })?.id ?? "";
 
-  // ── Fetch quotations ─────────────────────────────────────────────────────
-  const fetchQuotations = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res  = await fetch("/api/quotation");
-      const data = await res.json();
-      setQuotations(data.quotations ?? []);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { fetchQuotations(); }, [fetchQuotations]);
-  useEffect(() => {
-    const id = setInterval(() => !document.hidden && fetchQuotations(true), 5000);
-    return () => clearInterval(id);
-  }, [fetchQuotations]);
-
-  // ── Fetch PO orders ──────────────────────────────────────────────────────
+  // ── Fetch quotations + PO orders (one request) ──────────────────────────
   const [poOrders, setPoOrders]     = useState<POOrder[]>([]);
   const [poLoading, setPoLoading]   = useState(true);
+  const busyRef = useRef(false); // a quotation is still "processing" → poll fast
 
-  const fetchPOOrders = useCallback(async (silent = false) => {
-    if (!silent) setPoLoading(true);
+  const fetchSummary = useCallback(async (silent = false) => {
+    if (!silent) { setLoading(true); setPoLoading(true); }
     try {
-      const res  = await fetch("/api/po");
+      const res  = await fetch("/api/client/summary");
       const data = await res.json();
-      setPoOrders(Array.isArray(data) ? data : []);
+      const qs: Quotation[] = data.quotations ?? [];
+      busyRef.current = qs.some((q) => q.status === "processing");
+      setQuotations(qs);
+      setPoOrders(Array.isArray(data.poOrders) ? data.poOrders : []);
     } finally {
-      if (!silent) setPoLoading(false);
+      if (!silent) { setLoading(false); setPoLoading(false); }
     }
   }, []);
 
-  useEffect(() => { fetchPOOrders(); }, [fetchPOOrders]);
   useEffect(() => {
-    const id = setInterval(() => !document.hidden && fetchPOOrders(true), 8000);
-    return () => clearInterval(id);
-  }, [fetchPOOrders]);
+    fetchSummary();
+    return poll(() => fetchSummary(true), () => (busyRef.current ? 5000 : 20000));
+  }, [fetchSummary]);
 
   // ── Reveal page once both initial fetches complete ───────────────────────
   useEffect(() => {

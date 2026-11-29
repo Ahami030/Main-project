@@ -1,5 +1,6 @@
 'use client';
 import { JSX, useCallback, useEffect, useRef, useState } from 'react';
+import { poll } from '@/lib/poll';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import InlineChatPanel from '@/components/admin/InlineChatPanel';
@@ -197,8 +198,7 @@ export default function AdminPage() {
       } catch {}
     };
     fetchPoCount();
-    const id = setInterval(() => !document.hidden && fetchPoCount(), 10000);
-    return () => clearInterval(id);
+    return poll(() => fetchPoCount(), 30000);
   }, [status]);
 
   useEffect(() => {
@@ -213,8 +213,7 @@ export default function AdminPage() {
       } catch {}
     };
     fetchPaymentCount();
-    const id = setInterval(() => !document.hidden && fetchPaymentCount(), 10000);
-    return () => clearInterval(id);
+    return poll(() => fetchPaymentCount(), 30000);
   }, [status]);
 
   const updateStatus = async (id: string, status: QuotationStatus) => {

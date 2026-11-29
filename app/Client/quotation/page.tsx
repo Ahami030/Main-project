@@ -1,5 +1,6 @@
 "use client";
 import { JSX, useCallback, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { upload } from "@vercel/blob/client";
@@ -267,12 +268,14 @@ export default function Page(): JSX.Element {
     (session as any)?.sessionId ??
     "ไม่พบข้อมูล";
 
+  const busyRef = useRef(false); // a quotation is still "processing" → poll fast
   const fetchHistory = useCallback(async (silent = false) => {
     if (!silent) setHistoryLoading(true);
     try {
       const res  = await fetch("/api/quotation");
       const data = await res.json();
       const list: Quotation[] = data.quotations ?? [];
+      busyRef.current = list.some((q) => q.status === "processing");
       setQuotations(list);
       setLastUpdated(new Date());
       // ?upload (dashboard "อัปโหลดเอกสารใหม่") lands on the form even when history exists
@@ -288,8 +291,7 @@ export default function Page(): JSX.Element {
 
   useEffect(() => {
     if (view !== "history") return;
-    const id = setInterval(() => !document.hidden && fetchHistory(true), 5000);
-    return () => clearInterval(id);
+    return poll(() => fetchHistory(true), () => (busyRef.current ? 5000 : 20000));
   }, [view, fetchHistory]);
 
   const handlePdfFile = (file: File) => {
@@ -414,6 +416,7 @@ export default function Page(): JSX.Element {
         pdfId: null, pdfPath: null,
       };
       setQuotations((prev) => [optimistic, ...prev]); // keep the other jobs on screen
+      busyRef.current = true; // new job is "processing" → poll every 5s right away
       setUploadStatus("success");
       setUploadMessage("ส่งสำเร็จ!");
       resetPdf();

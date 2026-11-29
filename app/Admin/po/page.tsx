@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 
@@ -45,8 +46,7 @@ export default function AdminPOListPage() {
 
   useEffect(() => {
     fetchOrders();
-    const interval = setInterval(() => !document.hidden && fetchOrders(), 10000);
-    return () => clearInterval(interval);
+    return poll(() => fetchOrders(), 10000);
   }, []);
 
   const pendingCount = orders.filter((o) => o.status === "pending").length;
