@@ -30,6 +30,10 @@ const QuotationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+// indexes for the polled reads: per-customer list, "sent" badge count / stuck-job expiry, n8n callback lookup
+QuotationSchema.index({ userId: 1, createdAt: -1 });
+QuotationSchema.index({ status: 1, createdAt: 1 });
+QuotationSchema.index({ rfqNumber: 1 });
 
 const Quotation = mongoose.models.Quotation || mongoose.model("Quotation", QuotationSchema);
 export default Quotation;

@@ -54,6 +54,10 @@ const PaymentProofSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+// pending badge count + per-billing / per-PO lookups on the customer dashboard
+PaymentProofSchema.index({ status: 1 });
+PaymentProofSchema.index({ billingId: 1 });
+PaymentProofSchema.index({ poId: 1 });
 
 export const generateProofNumber = () => generateDocumentNumber("PAY");
 

@@ -188,32 +188,18 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (status !== 'authenticated') return;
-    const fetchPoCount = async () => {
+    // badge numbers only — the server counts, no PO / proof lists over the wire
+    const fetchCounts = async () => {
       try {
-        const res = await fetch('/api/po');
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setPendingPoCount(data.filter((p: { status: string }) => p.status === 'pending').length);
-        }
+        const res = await fetch('/api/admin/pending-counts');
+        if (!res.ok) return;
+        const { po, payment } = await res.json();
+        setPendingPoCount(po ?? 0);
+        setPendingPaymentCount(payment ?? 0);
       } catch {}
     };
-    fetchPoCount();
-    return poll(() => fetchPoCount(), 30000);
-  }, [status]);
-
-  useEffect(() => {
-    if (status !== 'authenticated') return;
-    const fetchPaymentCount = async () => {
-      try {
-        const res = await fetch('/api/payment-proof');
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setPendingPaymentCount(data.filter((p: { status: string }) => p.status === 'pending').length);
-        }
-      } catch {}
-    };
-    fetchPaymentCount();
-    return poll(() => fetchPaymentCount(), 30000);
+    fetchCounts();
+    return poll(fetchCounts, 30000);
   }, [status]);
 
   const updateStatus = async (id: string, status: QuotationStatus) => {

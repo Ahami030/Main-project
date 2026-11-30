@@ -73,6 +73,8 @@ export function useAdminChat(opts: { enabled?: boolean; onRfqCount?: (n: number)
         if (cancelled) return;
         setUsers(data.users ?? []);
         onRfqCountRef.current?.(data.newRfqCount ?? 0);
+        // /Admin/rfq reads chat badges from this instead of polling the same route itself
+        window.dispatchEvent(new CustomEvent('admin:chat-users', { detail: data.users ?? [] }));
       } catch {}
     };
     fetchUsers();

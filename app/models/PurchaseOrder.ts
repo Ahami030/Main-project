@@ -24,6 +24,9 @@ const PurchaseOrderSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+// customer PO list + pending badge count
+PurchaseOrderSchema.index({ userId: 1, createdAt: -1 });
+PurchaseOrderSchema.index({ status: 1 });
 
 export const generatePONumber = () => generateDocumentNumber("PO");
 

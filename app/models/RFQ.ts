@@ -44,6 +44,9 @@ const RFQSchema = new mongoose.Schema({
   collection: "Test_insert",
   timestamps: true
 });
+// /api/rfq?userId= (admin chat sidebar) and ?rfqNumber= lookups
+RFQSchema.index({ USER_ID: 1, createdAt: -1 });
+RFQSchema.index({ rfq_number: 1 });
 
 if (mongoose.models.RFQ) {
   delete (mongoose.models as any).RFQ;

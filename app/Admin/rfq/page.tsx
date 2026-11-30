@@ -8,6 +8,7 @@ import UploadForCustomerModal from "@/components/admin/UploadForCustomerModal";
 import CustomerListModal from "@/components/admin/CustomerListModal";
 import { DUE_BADGE, byDue, dueInfo, isDueOpen } from "@/lib/dueDate";
 import { PRESENCE_HEARTBEAT_MS, activeEditors } from "@/lib/presence";
+import type { UserWithChat } from "@/components/admin/useAdminChat";
 
 type FilterTab = "all" | "pending";
 type Folder = { _id: string; name: string; parentId: string | null };
@@ -52,23 +53,54 @@ export default function RFQListPage() {
 
   // silent = no full-page spinner — the loading early-return unmounts everything
   // (including an open modal, wiping its one-time credentials)
+  const applyChatUsers = useCallback((users: UserWithChat[]) => {
+    const times: Record<string, string> = {};
+    users.forEach((u) => { if (u.latestUserMessageTime) times[u.userId] = u.latestUserMessageTime; });
+    setChatTimes(times);
+  }, []);
+
+  // The floating chat in the layout already polls /api/chat/users every 3s — reuse its result
+  useEffect(() => {
+    const onUsers = (e: Event) => applyChatUsers((e as CustomEvent<UserWithChat[]>).detail ?? []);
+    window.addEventListener("admin:chat-users", onUsers);
+    return () => window.removeEventListener("admin:chat-users", onUsers);
+  }, [applyChatUsers]);
+
+  // Folders + customer emails barely change — load on open and after upload-for-customer only.
+  // ponytail: another staff member's new folder shows after a reload, not within 30s
+  const fetchStatic = useCallback(async () => {
+    try {
+      const folderRes = await fetch("/api/rfq-folders", { cache: "no-store" });
+      if (folderRes.ok) setFolders(await folderRes.json());
+    } catch {}
+    // customer emails for the hold-to-peek tooltip — 403 for staff without
+    // quotation permission is fine, the tooltip just shows less
+    try {
+      const cusRes = await fetch("/api/customers", { cache: "no-store" });
+      if (cusRes.ok) {
+        const customers: { _id: string; email: string; name?: string }[] = await cusRes.json();
+        const map: Record<string, { email: string; name?: string }> = {};
+        customers.forEach((c) => { map[c._id] = { email: c.email, name: c.name }; });
+        setCustomerMap(map);
+      }
+    } catch {}
+  }, []);
+
   const fetchData = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
       const [rfqRes, chatRes, quotationRes] = await Promise.all([
         fetch("/api/rfq"),
-        fetch("/api/chat/users", { cache: "no-store" }),
+        // first load only (badges show at once); afterwards the admin:chat-users event keeps them fresh
+        silent ? null : fetch("/api/chat/users", { cache: "no-store" }),
         fetch("/api/quotation/all", { cache: "no-store" }),
       ]);
       if (!rfqRes.ok) throw new Error("Failed to fetch");
       const result = await rfqRes.json();
       setData(Array.isArray(result) ? result : []);
-      if (chatRes.ok) {
+      if (chatRes?.ok) {
         const chatData = await chatRes.json();
-        const users: any[] = chatData.users ?? chatData;
-        const times: Record<string, string> = {};
-        users.forEach((u) => { if (u.latestUserMessageTime) times[u.userId] = u.latestUserMessageTime; });
-        setChatTimes(times);
+        applyChatUsers(chatData.users ?? chatData);
       }
       if (quotationRes.ok) {
         const { quotations } = await quotationRes.json();
@@ -84,29 +116,14 @@ export default function RFQListPage() {
         }
         setJobByRfq(jobs);
       }
-      try {
-        const folderRes = await fetch("/api/rfq-folders", { cache: "no-store" });
-        if (folderRes.ok) setFolders(await folderRes.json());
-      } catch {}
-      // customer emails for the hold-to-peek tooltip — 403 for staff without
-      // quotation permission is fine, the tooltip just shows less
-      try {
-        const cusRes = await fetch("/api/customers", { cache: "no-store" });
-        if (cusRes.ok) {
-          const customers: { _id: string; email: string; name?: string }[] = await cusRes.json();
-          const map: Record<string, { email: string; name?: string }> = {};
-          customers.forEach((c) => { map[c._id] = { email: c.email, name: c.name }; });
-          setCustomerMap(map);
-        }
-      } catch {}
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyChatUsers]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { fetchData(); fetchStatic(); }, [fetchData, fetchStatic]);
   // silent refresh so "👤 … กำลังทำ" and new jobs show up without a reload
   useEffect(() => {
     return poll(() => fetchData(true), PRESENCE_HEARTBEAT_MS);
@@ -367,7 +384,7 @@ export default function RFQListPage() {
       {showUpload && (
         <UploadForCustomerModal
           onClose={() => setShowUpload(false)}
-          onDone={() => fetchData(true)}
+          onDone={() => { fetchData(true); fetchStatic(); }}
         />
       )}
 
