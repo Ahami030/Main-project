@@ -21,11 +21,17 @@ export type RFQData = {
   due_date: string;
   buyer_company_name: string;
   vendor_company_name: string;
+  /** staff member who prepared the quotation (RFQ.prepared_by) */
+  prepared_by?: string;
   line_items: LineItem[];
   terms_and_conditions: Record<string, unknown>;
   version?: number;
   change_log?: ChangeLogEntry[];
 };
+
+// the seller — always this shop. rfq.vendor_company_name is whoever the customer's RFQ
+// PDF was addressed to, so it is not used on the quotation.
+const SHOP_NAME = "หจก.แพร่สงวนพาณิชย์";
 
 const fmt = (n: number) =>
   n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -143,12 +149,11 @@ interface ConditionsAndSignaturesProps {
   grandTotal: number;
   deliveryTime: string;
   paymentTerms: string | undefined;
-  deliveryLocation: string | undefined;
   confirmed: boolean;
 }
 
 function ConditionsAndSignatures({
-  rfq, grandTotal, deliveryTime, paymentTerms, deliveryLocation, confirmed,
+  rfq, grandTotal, deliveryTime, paymentTerms, confirmed,
 }: ConditionsAndSignaturesProps) {
   return (
     <>
@@ -179,7 +184,6 @@ function ConditionsAndSignatures({
         </p>
         <p style={{ margin: "0 0 1px" }}>
           {paymentTerms ? "4" : "3"}. กำหนดส่งมอบพัสดุตามรายละเอียดรายการข้างต้นภายใน {deliveryTime} นับถัดจากวันลงนาม
-          {deliveryLocation && <> ณ {deliveryLocation}</>}
         </p>
         <p style={{ textAlign: "center", marginTop: "6px", marginBottom: 0, color: "#64748b", fontSize: "10.5px" }}>
           เสนอมา ณ วันที่ {rfq.rfq_date || "......"}
@@ -213,7 +217,10 @@ function ConditionsAndSignatures({
               ลงชื่อ .............................................
             </p>
             <p style={{ fontSize: "11px", color: "#94a3b8", margin: "2px 0" }}>
-              ( {rfq.vendor_company_name || "................................."} )
+              ( {rfq.prepared_by || "................................."} )
+            </p>
+            <p style={{ fontSize: "11px", color: "#94a3b8", margin: "2px 0" }}>
+              {SHOP_NAME}
             </p>
             <p style={{ fontSize: "10px", color: "#94a3b8", margin: "4px 0 0" }}>
               วันที่ ....../....../........
@@ -269,7 +276,6 @@ export default function QuotationDocument({
   const tc = rfq.terms_and_conditions as Record<string, string>;
   const deliveryTime = tc?.delivery_time || "7 วัน";
   const paymentTerms = tc?.payment_terms;
-  const deliveryLocation = tc?.delivery_location;
 
   const version = rfq.version ?? 0;
 
@@ -409,7 +415,7 @@ export default function QuotationDocument({
                     }}>LOGO</div>
                     <div>
                       <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "9px", letterSpacing: "0.15em", textTransform: "uppercase", margin: 0 }}>บริษัท / Company</p>
-                      <p style={{ color: "#ffffff", fontSize: "16px", fontWeight: 700, margin: "2px 0 0" }}>หจก.แพร่สงวนพาณิชย์</p>
+                      <p style={{ color: "#ffffff", fontSize: "16px", fontWeight: 700, margin: "2px 0 0" }}>{SHOP_NAME}</p>
                       <p style={{ color: "rgba(255,255,255,0.45)", fontSize: "10px", margin: "2px 0 0", lineHeight: "1.6" }}>
                         38/10 ม.3 ต.ทุ่งกวาว อ.เมือง จ.แพร่ 54000
                       </p>
@@ -445,7 +451,9 @@ export default function QuotationDocument({
 
                 <div className="rfq-intro" style={{ backgroundColor: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "6px", padding: "10px 14px", marginBottom: "14px", fontSize: "12px", lineHeight: "1.8", color: "#475569" }}>
                   <p style={{ margin: "0 0 4px" }}>
-                    ข้าพเจ้า <strong style={{ color: "#1e293b" }}>{rfq.vendor_company_name || "[ชื่อบริษัทผู้เสนอ]"}</strong>{" "}
+                    ข้าพเจ้า{" "}
+                    {rfq.prepared_by && <><strong style={{ color: "#1e293b" }}>{rfq.prepared_by}</strong> ในนาม </>}
+                    <strong style={{ color: "#1e293b" }}>{SHOP_NAME}</strong>{" "}
                     ขอเสนอราคาสินค้ารวมทั้งบริการและกำหนดเวลาส่งมอบตามรายการดังต่อไปนี้
                   </p>
                   <p style={{ margin: 0, color: "#94a3b8", fontSize: "11px" }}>
@@ -458,7 +466,7 @@ export default function QuotationDocument({
             {/* ── หน้าถัดไป: mini header ── */}
             {!isFirst && (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px", paddingBottom: "10px", borderBottom: "2px solid #1e293b" }}>
-                <p style={{ fontWeight: 700, color: "#1e293b", margin: 0 }}>หจก.แพร่สงวนพาณิชย์ — ใบเสนอราคา</p>
+                <p style={{ fontWeight: 700, color: "#1e293b", margin: 0 }}>{SHOP_NAME} — ใบเสนอราคา</p>
                 <p style={{ color: "#94a3b8", fontSize: "11px", margin: 0 }}>
                   เลขที่ {rfq.rfq_number} | หน้า {pageIdx + 1}/{totalPages}
                 </p>
@@ -526,17 +534,17 @@ export default function QuotationDocument({
                   ({grandTotal > 0 ? thaiNumberToWords(grandTotal) : "—"})
                 </div>
                 <div style={{ width: "210px", border: "1px solid #e2e8f0", borderRadius: "6px", overflow: "hidden", fontSize: "11.5px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px", backgroundColor: "#1e293b", borderBottom: "1px solid #334155" }}>
-                    <span style={{ color: "#ffffff", fontWeight: 600 }}>รวมเงิน</span>
-                    <span style={{ color: "#ffffff", fontWeight: 700, fontSize: "12.5px" }}>{fmt(grandTotal)} ฿</span>
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 10px", backgroundColor: "#ffffff", borderBottom: "1px solid #e2e8f0" }}>
+                    <span style={{ color: "#64748b" }}>ราคาสินค้า (ก่อน VAT)</span>
+                    <span style={{ color: "#1e293b", fontWeight: 500 }}>{fmt(subtotal)} ฿</span>
                   </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 10px", backgroundColor: "#f8fafc", borderBottom: "1px solid #e2e8f0" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 10px", backgroundColor: "#f8fafc", borderBottom: "1px solid #334155" }}>
                     <span style={{ color: "#64748b" }}>ภาษีมูลค่าเพิ่ม 7%</span>
-                    <span style={{ color: "#ef4444", fontWeight: 500 }}>-{fmt(vat)} ฿</span>
+                    <span style={{ color: "#1e293b", fontWeight: 500 }}>{fmt(vat)} ฿</span>
                   </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", padding: "5px 10px", backgroundColor: "#ffffff" }}>
-                    <span style={{ color: "#64748b" }}>ราคาสินค้า</span>
-                    <span style={{ color: "#1e293b", fontWeight: 600 }}>{fmt(subtotal)} ฿</span>
+                  <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 10px", backgroundColor: "#1e293b" }}>
+                    <span style={{ color: "#ffffff", fontWeight: 600 }}>รวมทั้งสิ้น</span>
+                    <span style={{ color: "#ffffff", fontWeight: 700, fontSize: "12.5px" }}>{fmt(grandTotal)} ฿</span>
                   </div>
                 </div>
               </div>
@@ -549,7 +557,6 @@ export default function QuotationDocument({
                 grandTotal={grandTotal}
                 deliveryTime={deliveryTime}
                 paymentTerms={paymentTerms}
-                deliveryLocation={deliveryLocation}
                 confirmed={confirmed}
               />
             )}

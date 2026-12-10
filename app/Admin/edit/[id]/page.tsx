@@ -2,6 +2,7 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
+import { useSession } from "next-auth/react";
 import { poll } from "@/lib/poll";
 import ChatFileAttachment from "@/components/chat/ChatFileAttachment";
 import QuotationPreviewModal from "@/components/QuotationPreviewModal";
@@ -267,6 +268,7 @@ export default function EditPage() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [savedOk, setSavedOk] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
+  const { data: session } = useSession();
 
   // ── Debug state ────────────────────────────────────────────
   const [quotationDebug, setQuotationDebug] = useState<{ id: string; status: string } | null>(null);
@@ -1085,7 +1087,8 @@ export default function EditPage() {
 
       {showPreview && form && (
         <QuotationPreviewModal
-          rfq={form}
+          // not saved yet → preview with the logged-in staff name (PUT stores it on first save)
+          rfq={{ ...form, prepared_by: form.prepared_by || session?.user?.name || "" }}
           confirmed={quotationDebug?.status === "confirmed"}
           onClose={() => setShowPreview(false)}
         />

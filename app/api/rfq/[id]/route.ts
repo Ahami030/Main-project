@@ -74,7 +74,15 @@ export async function PUT(req: Request, { params }: any) {
 
     const updated = await RFQ.findByIdAndUpdate(
       id,
-      { $set: { ...rfqData, change_log: changeLog }, $inc: { version: 1 } },
+      {
+        $set: {
+          ...rfqData,
+          // set once, server-side — ignores whatever the form sent
+          prepared_by: existing?.prepared_by || staff.name || "",
+          change_log: changeLog,
+        },
+        $inc: { version: 1 },
+      },
       { new: true, strict: false }
     );
     

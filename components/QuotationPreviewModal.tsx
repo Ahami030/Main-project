@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import QuotationDocument, { RFQData } from "@/components/QuotationDocument";
 
 // html2canvas chokes on modern CSS colour functions that Tailwind v4 emits, so the
@@ -74,21 +75,26 @@ export default function QuotationPreviewModal({ rfq, confirmed = false, onClose 
     <>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap');
+        #quotation-print-root { display: none; }
         @media print {
           @page { margin: 0; size: A4; }
-          body * { visibility: hidden !important; }
-          #quotation-preview-area, #quotation-preview-area * { visibility: visible !important; }
-          #quotation-preview-area {
-            position: absolute !important; top: 0 !important; left: 0 !important;
-            width: 100% !important; background: white !important; overflow: visible !important;
-            z-index: 9999 !important;
-          }
+          /* the modal sits inside print:hidden / overflow-hidden boxes, so print a copy
+             mounted straight on <body> and hide everything else */
+          body > *:not(#quotation-print-root) { display: none !important; }
+          #quotation-print-root { display: block !important; }
           html, body {
-            background: white !important; overflow: visible !important;
+            background: white !important; overflow: visible !important; height: auto !important;
             -webkit-print-color-adjust: exact; print-color-adjust: exact;
           }
         }
       `}</style>
+
+      {printing && createPortal(
+        <div id="quotation-print-root">
+          <QuotationDocument rfq={rfq} confirmed={confirmed} />
+        </div>,
+        document.body
+      )}
 
       <div className="modal modal-open modal-bottom sm:modal-middle print:hidden">
         <div className="modal-box w-full sm:w-11/12 max-w-4xl h-[92vh] p-0 overflow-hidden flex flex-col">

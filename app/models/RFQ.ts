@@ -24,6 +24,9 @@ const RFQSchema = new mongoose.Schema({
   due_date: String,
   buyer_company_name: String,
   vendor_company_name: String,
+  // staff member named on the quotation ("ข้าพเจ้า ... ในนาม หจก.แพร่สงวนพาณิชย์") — set once by
+  // the first staff save in PUT /api/rfq/[id], same rule as Quotation.handledBy
+  prepared_by: String,
   line_items: {
     type: [LineItemSchema],
     default: []
