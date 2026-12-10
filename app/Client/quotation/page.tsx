@@ -1,8 +1,11 @@
 "use client";
 import { JSX, useCallback, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { upload } from "@vercel/blob/client";
+import { takePendingUpload } from "@/lib/pendingUpload";
+import { DUE_BADGE, dueInfo, formatDue, isDueOpen, localInputMin, parseDueAt } from "@/lib/dueDate";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type UploadStatus = "idle" | "uploading" | "success" | "error";
@@ -17,6 +20,7 @@ interface Quotation {
   pdfId:   string | null;
   pdfPath: string | null;
   failReason?: string | null;
+  dueAt?: string | null;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -36,10 +40,10 @@ const STATUS_ORDER: Record<QuotationStatus, number> = {
 
 const STATUS_STYLE: Record<QuotationStatus, { spotlight: string; dot: string; bar: string; badge: string; label: string }> = {
   processing: { spotlight: "border-info/25 bg-info/5",        dot: "bg-info",    bar: "from-info to-info/30",       badge: "badge-info",    label: "กำลังประมวลผล" },
-  sent:       { spotlight: "border-success/25 bg-success/5",  dot: "bg-success", bar: "from-success to-success/30", badge: "badge-success", label: "ส่งแล้ว" },
+  sent:       { spotlight: "border-warning/25 bg-warning/5",  dot: "bg-warning", bar: "from-warning to-warning/30", badge: "badge-warning", label: "ส่งแล้ว" },
   reviewing:  { spotlight: "border-warning/25 bg-warning/5",  dot: "bg-warning", bar: "from-warning to-warning/30", badge: "badge-warning", label: "กำลังดำเนินการ" },
   completed:  { spotlight: "border-primary/25 bg-primary/5",  dot: "bg-primary", bar: "from-primary to-primary/30", badge: "badge-primary", label: "เสร็จสิ้น" },
-  bargaining: { spotlight: "border-accent/25  bg-accent/5",   dot: "bg-accent",  bar: "from-accent  to-accent/30",  badge: "badge-accent",  label: "พร้อมต่อรอง" },
+  bargaining: { spotlight: "border-success/25 bg-success/5",   dot: "bg-success",  bar: "from-success to-success/30",  badge: "badge-success",  label: "พร้อมต่อรอง" },
   confirmed:  { spotlight: "border-success/40 bg-success/10", dot: "bg-success", bar: "from-success to-success/40", badge: "badge-success", label: "ยืนยันแล้ว" },
   failed:     { spotlight: "border-error/25 bg-error/5",      dot: "bg-error",   bar: "from-error to-error/30",     badge: "badge-error",   label: "ไม่สำเร็จ" },
 };
@@ -79,6 +83,7 @@ function QuotationCard({ q, onSpotlightClick, onRetry }: { q: Quotation; onSpotl
   });
 
   const isFailed     = q.status === "failed";
+  const due          = dueInfo(q.dueAt);
   const currentStep  = STEPS.find((s) => s.key === q.status) ?? {
     label: "ประมวลผลเอกสารไม่สำเร็จ",
     sublabel: q.failReason ?? "กรุณาตรวจสอบไฟล์แล้วอัปโหลดใหม่อีกครั้ง",
@@ -104,6 +109,14 @@ function QuotationCard({ q, onSpotlightClick, onRetry }: { q: Quotation; onSpotl
               </p>
               <p className="font-semibold leading-snug truncate max-w-lg">{q.filename}</p>
               <p className="text-xs text-base-content/40 mt-0.5">{date}</p>
+              {q.dueAt && (
+                <p className="text-xs mt-1 flex items-center gap-1.5">
+                  <span className="text-base-content/50">ต้องการภายใน {formatDue(q.dueAt)}</span>
+                  {isDueOpen(q.status) && due && due.tone !== "ghost" && (
+                    <span className={`badge badge-xs ${DUE_BADGE[due.tone]}`}>{due.tone === "error" ? "เลยกำหนด" : "ด่วน"}</span>
+                  )}
+                </p>
+              )}
             </div>
           </div>
           <span className={`badge badge-sm shrink-0 ${badge}`}>{label}</span>
@@ -148,7 +161,7 @@ function QuotationCard({ q, onSpotlightClick, onRetry }: { q: Quotation; onSpotl
             )}
             {q.status === "bargaining" && (
               <button
-                onClick={() => router.push("/Client/Bargain")}
+                onClick={() => router.push(`/Client/Bargain?q=${q._id}`)}
                 className="btn btn-accent w-full font-semibold gap-2 shadow-lg shadow-accent/20"
               >
                 ไปยังหน้าต่อรองราคา
@@ -157,7 +170,7 @@ function QuotationCard({ q, onSpotlightClick, onRetry }: { q: Quotation; onSpotl
             )}
             {q.status === "confirmed" && (
               <button
-                onClick={() => router.push("/Client/Bargain")}
+                onClick={() => router.push(`/Client/Bargain?q=${q._id}`)}
                 className="btn btn-success w-full font-semibold gap-2 shadow-lg shadow-success/20"
               >
                 ดูเอกสาร / พิมพ์ / ดาวน์โหลด
@@ -243,6 +256,7 @@ export default function Page(): JSX.Element {
   const [fileError, setFileError]         = useState<string | null>(null);
   const [uploadStatus, setUploadStatus]   = useState<UploadStatus>("idle");
   const [uploadMessage, setUploadMessage] = useState("");
+  const [dueAt, setDueAt]                 = useState(""); // datetime-local value, "" = no deadline
 
   const [quotations, setQuotations]         = useState<Quotation[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -254,12 +268,14 @@ export default function Page(): JSX.Element {
     (session as any)?.sessionId ??
     "ไม่พบข้อมูล";
 
+  const busyRef = useRef(false); // a quotation is still "processing" → poll fast
   const fetchHistory = useCallback(async (silent = false) => {
     if (!silent) setHistoryLoading(true);
     try {
       const res  = await fetch("/api/quotation");
       const data = await res.json();
       const list: Quotation[] = data.quotations ?? [];
+      busyRef.current = list.some((q) => q.status === "processing");
       setQuotations(list);
       setLastUpdated(new Date());
       // ?upload (dashboard "อัปโหลดเอกสารใหม่") lands on the form even when history exists
@@ -275,8 +291,7 @@ export default function Page(): JSX.Element {
 
   useEffect(() => {
     if (view !== "history") return;
-    const id = setInterval(() => fetchHistory(true), 5000);
-    return () => clearInterval(id);
+    return poll(() => fetchHistory(true), () => (busyRef.current ? 5000 : 20000));
   }, [view, fetchHistory]);
 
   const handlePdfFile = (file: File) => {
@@ -290,6 +305,13 @@ export default function Page(): JSX.Element {
     setUploadStatus("idle");
     setUploadMessage("");
   };
+
+  // file picked/dropped on the dashboard "+" card → same checks + preview as picking it here
+  useEffect(() => {
+    const f = takePendingUpload();
+    if (f) handlePdfFile(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -328,6 +350,9 @@ export default function Page(): JSX.Element {
 
   const handleSend = async () => {
     if (!pdfFile) { setUploadStatus("error"); setUploadMessage("กรุณาเลือกไฟล์ PDF ก่อน"); return; }
+    // check before the upload — once n8n has the file, a rejected quotation would orphan it
+    const due = parseDueAt(dueAt ? new Date(dueAt).toISOString() : null);
+    if (!due.ok) { setUploadStatus("error"); setUploadMessage(due.message); return; }
 
     const uid =
       (session as any)?.id ??
@@ -381,7 +406,7 @@ export default function Page(): JSX.Element {
       const saveRes  = await fetch("/api/quotation", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: pdfFile.name, pdfId: pdfData.pdfId ?? null, pdfPath: pdfData.pdfPath ?? null, rfqNumber }),
+        body: JSON.stringify({ filename: pdfFile.name, pdfId: pdfData.pdfId ?? null, pdfPath: pdfData.pdfPath ?? null, rfqNumber, dueAt: due.value }),
       });
       const saveData = await saveRes.json();
 
@@ -390,10 +415,12 @@ export default function Page(): JSX.Element {
         status: "processing", createdAt: new Date().toISOString(),
         pdfId: null, pdfPath: null,
       };
-      setQuotations([optimistic]);
+      setQuotations((prev) => [optimistic, ...prev]); // keep the other jobs on screen
+      busyRef.current = true; // new job is "processing" → poll every 5s right away
       setUploadStatus("success");
       setUploadMessage("ส่งสำเร็จ!");
       resetPdf();
+      setDueAt("");
       switchView("history");
     } catch (err) {
       // ลบไฟล์และ PDF record ออกเพราะส่ง n8n ไม่สำเร็จ
@@ -448,7 +475,14 @@ export default function Page(): JSX.Element {
                 {/* Card header */}
                 <div className="flex items-center justify-between">
                   <p className="font-semibold text-base">อัปโหลดเอกสาร</p>
-                  <span className="badge badge-outline badge-sm">PDF only</span>
+                  <div className="flex items-center gap-2">
+                    {quotations.length > 0 && (
+                      <button onClick={() => switchView("history")} className="btn btn-ghost btn-xs">
+                        ← ดูสถานะเอกสาร
+                      </button>
+                    )}
+                    <span className="badge badge-outline badge-sm">PDF only</span>
+                  </div>
                 </div>
 
                 {/* Drop zone or preview */}
@@ -514,6 +548,20 @@ export default function Page(): JSX.Element {
                   <div className="alert alert-error py-2.5 text-sm">{fileError}</div>
                 )}
 
+                {/* Optional deadline — rush jobs float to the top of the staff queue */}
+                <label className="form-control w-full sm:max-w-xs">
+                  <span className="label-text text-sm mb-1">
+                    ต้องการใบเสนอราคาภายใน <span className="text-base-content/40">(ไม่บังคับ · กรณีเร่งด่วน)</span>
+                  </span>
+                  <input
+                    type="datetime-local"
+                    className="input input-bordered input-sm"
+                    min={localInputMin()}
+                    value={dueAt}
+                    onChange={(e) => setDueAt(e.target.value)}
+                  />
+                </label>
+
                 <div className="divider my-0" />
 
                 {/* Footer: sender + send button */}
@@ -547,6 +595,14 @@ export default function Page(): JSX.Element {
           {/* ── History View ─────────────────────────────────────── */}
           {view === "history" && (
             <div className="space-y-4">
+              {/* jobs run in parallel — a new document doesn't wait for the others to finish */}
+              {quotations.length > 0 && (
+                <div className="flex justify-end">
+                  <button onClick={() => switchView("upload")} className="btn btn-primary btn-sm gap-2">
+                    + ส่งเอกสารใหม่
+                  </button>
+                </div>
+              )}
               {historyLoading ? (
                 <div className="card bg-base-100 border border-base-300">
                   <div className="card-body items-center py-20 gap-3">
@@ -624,7 +680,7 @@ export default function Page(): JSX.Element {
               <div className="modal-action flex-col gap-2 mt-0">
                 {(mq.status === "bargaining" || mq.status === "confirmed") && (
                   <button
-                    onClick={() => { setModalQuotation(null); router.push("/Client/Bargain"); }}
+                    onClick={() => { setModalQuotation(null); router.push(`/Client/Bargain?q=${mq._id}`); }}
                     className="btn btn-primary w-full gap-2"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

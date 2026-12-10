@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { poll } from '@/lib/poll';
 import { useSession } from 'next-auth/react';
 import { usePathname } from 'next/navigation';
 import ChatFileAttachment from '@/components/chat/ChatFileAttachment';
@@ -73,8 +74,8 @@ export default function ChatNotificationBubble() {
       } catch {}
     };
     fetchMsgs();
-    const iv = setInterval(fetchMsgs, open ? 1000 : 3000);
-    return () => clearInterval(iv);
+    // closed bubble only needs the unread badge → 10s; lib/poll handles hidden tab / idle
+    return poll(() => fetchMsgs(), open ? 1000 : 10000);
   }, [userId, open, hidden]);
 
   // Auto-scroll on new messages

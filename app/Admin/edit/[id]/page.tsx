@@ -2,8 +2,10 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import ChatFileAttachment from "@/components/chat/ChatFileAttachment";
 import QuotationPreviewModal from "@/components/QuotationPreviewModal";
+import { PRESENCE_HEARTBEAT_MS, type Editor } from "@/lib/presence";
 
 // memo wrapper — ป้องกัน iframe reload ตอน chat polling trigger parent re-render
 const StableIframe = memo(({ src }: { src: string }) => (
@@ -291,6 +293,38 @@ export default function EditPage() {
   const shouldAutoScrollRef = useRef(true);
   const prevChatsLengthRef = useRef(0);
 
+  // ── Presence: claim this RFQ until I leave the page, learn who else holds it (warning only) ──
+  // Hidden tab → one "away" signal, then silence (no CPU); the claim stays. Rules: lib/presence.ts
+  const [otherEditors, setOtherEditors] = useState<Editor[]>([]);
+  useEffect(() => {
+    if (!id) return;
+    const url = `/api/rfq/${id}/presence`;
+    const signal = (away: boolean) =>
+      fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ away }),
+        keepalive: away, // "away" may be the tab's last request before it's backgrounded/closed
+      })
+        .then((r) => (r.ok ? r.json() : { others: [] }))
+        .then((d) => setOtherEditors(d.others ?? []))
+        .catch(() => {});
+    // keepalive lets the DELETE survive the tab closing; if it's lost the entry expires anyway
+    const leave = () => { fetch(url, { method: "DELETE", keepalive: true }).catch(() => {}); };
+    // back on the tab → re-claim at once and see who came in while I was away
+    const onVisibility = () => signal(document.hidden);
+    signal(false);
+    const iv = setInterval(() => !document.hidden && signal(false), PRESENCE_HEARTBEAT_MS);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      clearInterval(iv);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [id]);
+
   // ── Fetch RFQ ──────────────────────────────────────────────
   useEffect(() => {
     const fetchData = async () => {
@@ -306,7 +340,12 @@ export default function EditPage() {
           try {
             const qRes = await fetch("/api/quotation/all");
             const qData = await qRes.json();
-            const found = (qData.quotations ?? []).find((q: any) => q.userId === data.USER_ID);
+            // same RFQ number = same job (a customer can have several); pre-rfqNumber
+            // quotations fall back to matching the customer
+            const list: any[] = qData.quotations ?? [];
+            const found =
+              (data.rfq_number && list.find((q) => q.rfqNumber === data.rfq_number)) ||
+              list.find((q) => q.userId === data.USER_ID && !q.rfqNumber);
             if (found) setQuotationDebug({ id: found._id, status: found.status });
           } catch {}
         }
@@ -344,8 +383,7 @@ export default function EditPage() {
       finally { setLoadingUsers(false); }
     };
     load();
-    const iv = setInterval(load, 3000);
-    return () => clearInterval(iv);
+    return poll(() => load(), 3000);
   }, []);
 
   // Reset on user switch
@@ -377,8 +415,7 @@ export default function EditPage() {
   useEffect(() => {
     if (!selectedUserId) return;
     loadChats();
-    const iv = setInterval(loadChats, 2000);
-    return () => clearInterval(iv);
+    return poll(() => loadChats(), 2000);
   }, [selectedUserId]);
 
   // Auto-scroll — only fires when message count actually increases
@@ -683,6 +720,18 @@ export default function EditPage() {
   // ── UI ─────────────────────────────────────────────────────
   return (
     <>
+      {otherEditors.length > 0 && (
+        <div className="toast toast-top toast-center z-50 mt-16">
+          <div role="status" className="alert alert-warning py-2 text-sm shadow-lg">
+            ⚠️ {otherEditors.map((e) => {
+              const who = e.name || "พนักงานอีกคน";
+              if (!e.away) return `${who} กำลังแก้ไขเอกสารนี้อยู่`;
+              const since = new Date(e.at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+              return `${who} เปิดเอกสารนี้ค้างไว้ (สลับไปหน้าอื่นตั้งแต่ ${since})`;
+            }).join(", ")} — ระวังทำงานซ้ำกัน
+          </div>
+        </div>
+      )}
       {/* ─── MOBILE (< lg) ─── */}
       <div className="lg:hidden flex flex-col h-[calc(100dvh-4rem)] bg-base-200 overflow-hidden">
         <div className="flex items-center justify-between px-3 py-2.5 bg-base-100 border-b border-base-300 shrink-0">

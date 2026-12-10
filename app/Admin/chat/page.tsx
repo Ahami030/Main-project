@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import ChatFileAttachment, { FileIcon } from "@/components/chat/ChatFileAttachment";
 
@@ -69,7 +70,7 @@ export default function AdminPage() {
 
     initLoad();
 
-    const interval = setInterval(async () => {
+    return poll(async () => {
       try {
         const res = await fetch("/api/chat/users", { cache: "no-store" });
         const data = await res.json();
@@ -78,8 +79,6 @@ export default function AdminPage() {
         console.error("Error loading users:", error);
       }
     }, 3000);
-
-    return () => clearInterval(interval);
   }, [status]);
 
   // Reset state + mark justSwitchedUser เมื่อเปลี่ยน user
@@ -224,8 +223,7 @@ export default function AdminPage() {
   useEffect(() => {
     if (!selectedUserId || status !== 'authenticated') return;
     loadChats();
-    const interval = setInterval(loadChats, 3000);
-    return () => clearInterval(interval);
+    return poll(() => loadChats(), 3000);
   }, [selectedUserId, status]);
 
   const scrollToBottom = () => {

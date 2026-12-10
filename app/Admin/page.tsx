@@ -1,8 +1,12 @@
 'use client';
 import { JSX, useCallback, useEffect, useRef, useState } from 'react';
+import { poll } from '@/lib/poll';
 import { useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import InlineChatPanel from '@/components/admin/InlineChatPanel';
+import { useIsDesktop } from '@/components/admin/useIsDesktop';
+import StaffStatsCard from '@/components/admin/StaffStatsCard';
+import { DUE_BADGE, byDue, dueInfo, isDueOpen } from '@/lib/dueDate';
 
 type QuotationStatus = 'processing' | 'sent' | 'reviewing' | 'completed' | 'bargaining' | 'confirmed' | 'failed';
 
@@ -12,6 +16,7 @@ interface Quotation {
   filename: string;
   status: QuotationStatus;
   createdAt: string;
+  dueAt?: string | null;
 }
 
 interface ToastNotification {
@@ -143,7 +148,8 @@ export default function AdminPage() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Called by InlineChatPanel on every 3s chat/users poll — zero extra requests
+  // Called on every 3s chat/users poll — zero extra requests. Desktop: InlineChatPanel
+  // passes it directly; mobile: the floating ShortcutChat (in the layout) sends it as an event.
   const handleRfqCount = useCallback((count: number) => {
     setNewRfqCount(count);
     if (prevRfqCountRef.current !== null && count > prevRfqCountRef.current) {
@@ -154,6 +160,15 @@ export default function AdminPage() {
     }
     prevRfqCountRef.current = count;
   }, []);
+
+  useEffect(() => {
+    const onCount = (e: Event) => handleRfqCount((e as CustomEvent<number>).detail);
+    window.addEventListener('admin:rfq-count', onCount);
+    return () => window.removeEventListener('admin:rfq-count', onCount);
+  }, [handleRfqCount]);
+
+  // One chat poll per page: the inline panel only exists on desktop (not just CSS-hidden)
+  const isDesktop = useIsDesktop();
 
   const fetchQuotations = useCallback(async () => {
     setLoading(true);
@@ -173,34 +188,18 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (status !== 'authenticated') return;
-    const fetchPoCount = async () => {
+    // badge numbers only — the server counts, no PO / proof lists over the wire
+    const fetchCounts = async () => {
       try {
-        const res = await fetch('/api/po');
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setPendingPoCount(data.filter((p: { status: string }) => p.status === 'pending').length);
-        }
+        const res = await fetch('/api/admin/pending-counts');
+        if (!res.ok) return;
+        const { po, payment } = await res.json();
+        setPendingPoCount(po ?? 0);
+        setPendingPaymentCount(payment ?? 0);
       } catch {}
     };
-    fetchPoCount();
-    const id = setInterval(fetchPoCount, 10000);
-    return () => clearInterval(id);
-  }, [status]);
-
-  useEffect(() => {
-    if (status !== 'authenticated') return;
-    const fetchPaymentCount = async () => {
-      try {
-        const res = await fetch('/api/payment-proof');
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          setPendingPaymentCount(data.filter((p: { status: string }) => p.status === 'pending').length);
-        }
-      } catch {}
-    };
-    fetchPaymentCount();
-    const id = setInterval(fetchPaymentCount, 10000);
-    return () => clearInterval(id);
+    fetchCounts();
+    return poll(fetchCounts, 30000);
   }, [status]);
 
   const updateStatus = async (id: string, status: QuotationStatus) => {
@@ -219,7 +218,7 @@ export default function AdminPage() {
   };
 
   const deleteQuotation = async (q: Quotation) => {
-    if (!confirm(`ลบถาวรของ ${q.userId}?\n\n⚠️ ต่างจาก Reset: ไม่มีการสำรองข้อมูลใดๆ\nสิ่งที่จะถูกลบทิ้งถาวร:\n• ไฟล์ PDF\n• แชททั้งหมดของผู้ใช้นี้\n• RFQ ทั้งหมดของผู้ใช้นี้\n• รายการใบเสนอราคานี้`)) return;
+    if (!confirm(`ลบถาวร งาน ${q.filename} ของ ${q.userId}?\n\n⚠️ ต่างจาก Reset: ไม่มีการสำรองข้อมูลใดๆ\nสิ่งที่จะถูกลบทิ้งถาวร:\n• ไฟล์ PDF\n• RFQ ของงานนี้\n• รายการใบเสนอราคานี้\n• แชทของลูกค้า (เฉพาะเมื่อเป็นงานสุดท้ายของลูกค้า)`)) return;
     setUpdating(q._id);
     try {
       const res = await fetch(`/api/quotation/${q._id}`, { method: 'DELETE' });
@@ -231,13 +230,13 @@ export default function AdminPage() {
   };
 
   const handleReset = async (q: Quotation) => {
-    if (!confirm(`Reset session ของ ${q.userId}?\n\nสิ่งที่จะเกิดขึ้น:\n• แชทและข้อมูล RFQ จะถูกสำรองไว้ใน archived_chats / archived_rfqs\n• ไฟล์ PDF, quotation, chats, และ RFQ จะถูกลบออก`)) return;
+    if (!confirm(`Reset งาน ${q.filename} ของ ${q.userId}?\n\nสิ่งที่จะเกิดขึ้น:\n• ข้อมูล RFQ ของงานนี้จะถูกสำรองไว้ใน archived_rfqs แล้วลบออก\n• ไฟล์ PDF และ quotation ของงานนี้จะถูกลบ\n• แชทจะถูกสำรองและล้าง เฉพาะเมื่อเป็นงานสุดท้ายของลูกค้า`)) return;
     setResetting(q._id);
     try {
       const res = await fetch('/api/admin/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: q.userId }),
+        body: JSON.stringify({ quotationId: q._id }),
       });
       if (!res.ok) { alert('Reset ล้มเหลว กรุณาลองใหม่'); return; }
       setQuotations((prev) => prev.filter((x) => x._id !== q._id));
@@ -294,9 +293,11 @@ export default function AdminPage() {
           </div>
 
           {/* ── Chat panel: desktop only (mobile uses floating button) ── */}
-          <div className="hidden lg:block bg-base-100 border border-base-300/70 rounded-[2rem] overflow-hidden shadow-mc-sm" style={{ height: '480px' }}>
-            <InlineChatPanel onRfqCount={handleRfqCount} />
-          </div>
+          {isDesktop && (
+            <div className="hidden lg:block bg-base-100 border border-base-300/70 rounded-[2rem] overflow-hidden shadow-mc-sm" style={{ height: '480px' }}>
+              <InlineChatPanel onRfqCount={handleRfqCount} />
+            </div>
+          )}
 
           {/* ── Management section ──────────────────────────────────────── */}
           <section className="flex flex-col gap-4">
@@ -389,6 +390,9 @@ export default function AdminPage() {
 
             </div>
           </section>
+
+          {/* ── Staff performance (admin: everyone, employee: own row) ──── */}
+          {(role === 'admin' || role === 'employee') && <StaffStatsCard />}
 
           {/* ── Archive section (admin only) ─────────────────────────────── */}
           {role === 'admin' && (
@@ -501,14 +505,17 @@ export default function AdminPage() {
                           <th>ชื่อไฟล์</th>
                           <th>ผู้ส่ง (userId)</th>
                           <th>วันที่ส่ง</th>
+                          <th>กำหนด</th>
                           <th>สถานะ</th>
                           <th>อัปเดต</th>
                           <th>รีเซ็ต</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {quotations.map((q) => {
+                        {/* rush jobs (customer deadline) first, soonest on top */}
+                        {[...quotations].sort(byDue).map((q) => {
                           const next = NEXT_STATUS[q.status];
+                          const due = isDueOpen(q.status) ? dueInfo(q.dueAt) : null;
                           const date = new Date(q.createdAt).toLocaleDateString('th-TH', {
                             year: 'numeric', month: 'short', day: 'numeric',
                             hour: '2-digit', minute: '2-digit',
@@ -518,6 +525,11 @@ export default function AdminPage() {
                               <td className="max-w-48 truncate font-medium text-sm">{q.filename}</td>
                               <td className="font-mono text-[11px] text-base-content/50">{q.userId}</td>
                               <td className="text-xs text-base-content/60">{date}</td>
+                              <td>
+                                {due
+                                  ? <span className={`badge badge-sm whitespace-nowrap ${DUE_BADGE[due.tone]}`}>{due.label}</span>
+                                  : <span className="text-base-content/25">—</span>}
+                              </td>
                               <td>
                                 <span className={`badge ${STATUS_BADGE[q.status]} badge-sm`}>
                                   {STATUS_LABELS[q.status]}

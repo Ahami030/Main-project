@@ -1,10 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { poll } from "@/lib/poll";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import UploadForCustomerModal from "@/components/admin/UploadForCustomerModal";
 import CustomerListModal from "@/components/admin/CustomerListModal";
+import { DUE_BADGE, byDue, dueInfo, isDueOpen } from "@/lib/dueDate";
+import { PRESENCE_HEARTBEAT_MS, activeEditors } from "@/lib/presence";
+import type { UserWithChat } from "@/components/admin/useAdminChat";
 
 type FilterTab = "all" | "pending";
 type Folder = { _id: string; name: string; parentId: string | null };
@@ -32,8 +36,11 @@ export default function RFQListPage() {
   const [chatTimes, setChatTimes] = useState<Record<string, string>>({});
   // userId → ms timestamp ที่ admin เคยกดเข้าไปดูล่าสุด
   const [seenAt, setSeenAt] = useState<Record<string, number>>({});
-  // userId → มี quotation status "sent" ค้างอยู่หรือไม่
-  const [pendingUserIds, setPendingUserIds] = useState<Set<string>>(new Set());
+  // งานที่ quotation ยัง "sent" ค้างอยู่ — key = rfq_number (ลูกค้ามีได้หลายงาน)
+  // หรือ "user:<userId>" สำหรับ quotation เก่าที่ไม่มีเลข RFQ
+  const [pendingKeys, setPendingKeys] = useState<Set<string>>(new Set());
+  // rfq_number → the job's quotation status + customer deadline
+  const [jobByRfq, setJobByRfq] = useState<Record<string, { status: string; dueAt: string | null }>>({});
   const router = useRouter();
 
   // โหลด "เคยดูแล้ว" จาก localStorage
@@ -46,56 +53,81 @@ export default function RFQListPage() {
 
   // silent = no full-page spinner — the loading early-return unmounts everything
   // (including an open modal, wiping its one-time credentials)
+  const applyChatUsers = useCallback((users: UserWithChat[]) => {
+    const times: Record<string, string> = {};
+    users.forEach((u) => { if (u.latestUserMessageTime) times[u.userId] = u.latestUserMessageTime; });
+    setChatTimes(times);
+  }, []);
+
+  // The floating chat in the layout already polls /api/chat/users every 3s — reuse its result
+  useEffect(() => {
+    const onUsers = (e: Event) => applyChatUsers((e as CustomEvent<UserWithChat[]>).detail ?? []);
+    window.addEventListener("admin:chat-users", onUsers);
+    return () => window.removeEventListener("admin:chat-users", onUsers);
+  }, [applyChatUsers]);
+
+  // Folders + customer emails barely change — load on open and after upload-for-customer only.
+  // ponytail: another staff member's new folder shows after a reload, not within 30s
+  const fetchStatic = useCallback(async () => {
+    try {
+      const folderRes = await fetch("/api/rfq-folders", { cache: "no-store" });
+      if (folderRes.ok) setFolders(await folderRes.json());
+    } catch {}
+    // customer emails for the hold-to-peek tooltip — 403 for staff without
+    // quotation permission is fine, the tooltip just shows less
+    try {
+      const cusRes = await fetch("/api/customers", { cache: "no-store" });
+      if (cusRes.ok) {
+        const customers: { _id: string; email: string; name?: string }[] = await cusRes.json();
+        const map: Record<string, { email: string; name?: string }> = {};
+        customers.forEach((c) => { map[c._id] = { email: c.email, name: c.name }; });
+        setCustomerMap(map);
+      }
+    } catch {}
+  }, []);
+
   const fetchData = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
       const [rfqRes, chatRes, quotationRes] = await Promise.all([
         fetch("/api/rfq"),
-        fetch("/api/chat/users", { cache: "no-store" }),
+        // first load only (badges show at once); afterwards the admin:chat-users event keeps them fresh
+        silent ? null : fetch("/api/chat/users", { cache: "no-store" }),
         fetch("/api/quotation/all", { cache: "no-store" }),
       ]);
       if (!rfqRes.ok) throw new Error("Failed to fetch");
       const result = await rfqRes.json();
       setData(Array.isArray(result) ? result : []);
-      if (chatRes.ok) {
+      if (chatRes?.ok) {
         const chatData = await chatRes.json();
-        const users: any[] = chatData.users ?? chatData;
-        const times: Record<string, string> = {};
-        users.forEach((u) => { if (u.latestUserMessageTime) times[u.userId] = u.latestUserMessageTime; });
-        setChatTimes(times);
+        applyChatUsers(chatData.users ?? chatData);
       }
       if (quotationRes.ok) {
         const { quotations } = await quotationRes.json();
         const pending = new Set<string>(
           (quotations ?? [])
             .filter((q: any) => q.status === "sent")
-            .map((q: any) => q.userId as string)
+            .map((q: any) => (q.rfqNumber ? q.rfqNumber : `user:${q.userId}`) as string)
         );
-        setPendingUserIds(pending);
-      }
-      try {
-        const folderRes = await fetch("/api/rfq-folders", { cache: "no-store" });
-        if (folderRes.ok) setFolders(await folderRes.json());
-      } catch {}
-      // customer emails for the hold-to-peek tooltip — 403 for staff without
-      // quotation permission is fine, the tooltip just shows less
-      try {
-        const cusRes = await fetch("/api/customers", { cache: "no-store" });
-        if (cusRes.ok) {
-          const customers: { _id: string; email: string; name?: string }[] = await cusRes.json();
-          const map: Record<string, { email: string; name?: string }> = {};
-          customers.forEach((c) => { map[c._id] = { email: c.email, name: c.name }; });
-          setCustomerMap(map);
+        setPendingKeys(pending);
+        const jobs: Record<string, { status: string; dueAt: string | null }> = {};
+        for (const q of quotations ?? []) {
+          if (q.rfqNumber) jobs[q.rfqNumber] = { status: q.status, dueAt: q.dueAt ?? null };
         }
-      } catch {}
+        setJobByRfq(jobs);
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyChatUsers]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { fetchData(); fetchStatic(); }, [fetchData, fetchStatic]);
+  // silent refresh so "👤 … กำลังทำ" and new jobs show up without a reload
+  useEffect(() => {
+    return poll(() => fetchData(true), PRESENCE_HEARTBEAT_MS);
+  }, [fetchData]);
 
   const sessionUser = session?.user as { role?: string; permissions?: string[] } | undefined;
   const canUploadForCustomer =
@@ -115,7 +147,8 @@ export default function RFQListPage() {
     try { localStorage.setItem("admin_seen_chats", JSON.stringify(updated)); } catch {}
   };
 
-  const isPending = (userId: string) => pendingUserIds.has(userId);
+  const isPending = (item: { rfq_number?: string; USER_ID?: string }) =>
+    (!!item.rfq_number && pendingKeys.has(item.rfq_number)) || pendingKeys.has(`user:${item.USER_ID}`);
 
   // hold-to-peek: hover a row for 1.5s → tooltip with customer email + submitted date
   const startHover = (id: string, x: number, y: number) => {
@@ -127,12 +160,19 @@ export default function RFQListPage() {
     setHoverTip(null);
   };
 
-  const pendingCount = data.filter((item) => isPending(item.USER_ID)).length;
+  const pendingCount = data.filter((item) => isPending(item)).length;
+
+  const jobOf = (item: { rfq_number?: string }) =>
+    (item.rfq_number && jobByRfq[item.rfq_number]) || { status: "", dueAt: null };
+  const dueOf = (item: { rfq_number?: string }) => {
+    const job = jobOf(item);
+    return isDueOpen(job.status) ? dueInfo(job.dueAt) : null;
+  };
 
   const searchQuery = search.trim().toLowerCase();
 
   const filtered = data.filter((item) => {
-    if (activeFilter === "pending" && !isPending(item.USER_ID)) return false;
+    if (activeFilter === "pending" && !isPending(item)) return false;
     // searching looks across every folder; otherwise show only this folder's contents
     if (!searchQuery) return (item.folderId ?? null) === currentFolderId;
     return (
@@ -140,7 +180,7 @@ export default function RFQListPage() {
       (item.buyer_company_name || "").toLowerCase().includes(searchQuery) ||
       (item.vendor_company_name || "").toLowerCase().includes(searchQuery)
     );
-  });
+  }).sort((a, b) => byDue(jobOf(a), jobOf(b))); // rush jobs first, soonest on top
 
   // ── Folder helpers ──────────────────────────────────────────
   const childFolders = searchQuery
@@ -344,7 +384,7 @@ export default function RFQListPage() {
       {showUpload && (
         <UploadForCustomerModal
           onClose={() => setShowUpload(false)}
-          onDone={() => fetchData(true)}
+          onDone={() => { fetchData(true); fetchStatic(); }}
         />
       )}
 
@@ -631,7 +671,9 @@ export default function RFQListPage() {
                   {filtered.map((item, idx) => {
                     const total = grandTotal(item);
                     const itemCount = item.line_items?.length || 0;
-                    const pending = isPending(item.USER_ID);
+                    const pending = isPending(item);
+                    const due = dueOf(item);
+                    const working = activeEditors(item.editors);
                     return (
                       <tr
                         key={item._id}
@@ -671,6 +713,14 @@ export default function RFQListPage() {
                             </span>
                             {pending && (
                               <span className="badge badge-error badge-sm text-[9px] font-bold">ค้าง</span>
+                            )}
+                            {due && (
+                              <span className={`badge badge-sm text-[10px] whitespace-nowrap ${DUE_BADGE[due.tone]}`}>{due.label}</span>
+                            )}
+                            {working.length > 0 && (
+                              <span className="badge badge-info badge-sm text-[10px] whitespace-nowrap">
+                                👤 {working.map((e) => (e.name || "พนักงาน") + (e.away ? " (ไม่อยู่หน้าจอ)" : "")).join(", ")} กำลังทำ
+                              </span>
                             )}
                             {hasNewChat(item.USER_ID) && (
                               <span className="flex items-center gap-1 px-1.5 py-0.5 bg-primary/10 rounded-md">
@@ -743,7 +793,9 @@ export default function RFQListPage() {
               {filtered.map((item) => {
                 const total = grandTotal(item);
                 const itemCount = item.line_items?.length || 0;
-                const pending = isPending(item.USER_ID);
+                const pending = isPending(item);
+                const due = dueOf(item);
+                const working = activeEditors(item.editors);
                 return (
                   <div
                     key={item._id}
@@ -775,6 +827,14 @@ export default function RFQListPage() {
                           {item.rfq_number || "—"}
                         </p>
                         {pending && <span className="badge badge-error badge-xs text-[9px] shrink-0">ค้าง</span>}
+                        {due && (
+                          <span className={`badge badge-xs text-[9px] shrink-0 whitespace-nowrap ${DUE_BADGE[due.tone]}`}>{due.label}</span>
+                        )}
+                        {working.length > 0 && (
+                          <span className="badge badge-info badge-xs text-[9px] shrink-0 whitespace-nowrap">
+                            👤 {working.map((e) => (e.name || "พนักงาน") + (e.away ? " (ไม่อยู่หน้าจอ)" : "")).join(", ")}
+                          </span>
+                        )}
                         {hasNewChat(item.USER_ID) && (
                           <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse shrink-0" />
                         )}

@@ -1,6 +1,7 @@
 import React from "react";
 
-const BANK_ACCOUNTS = [
+// also printed in the billing note's "ช่องทางชำระเงิน" box
+export const BANK_ACCOUNTS = [
   {
     bankName:      "ธนาคารกสิกรไทย (KBank)",
     accountNumber: "xxx-x-xxxxx-x",

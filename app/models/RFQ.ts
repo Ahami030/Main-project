@@ -34,10 +34,19 @@ const RFQSchema = new mongoose.Schema({
     type: [ChangeLogEntrySchema],
     default: [],
   },
+  // staff currently holding this RFQ open on the edit page (claim via /api/rfq/[id]/presence,
+  // dropped on leave). away = their tab is hidden. Expiry rules: lib/presence.ts. Warning only.
+  editors: {
+    type: [new mongoose.Schema({ id: String, name: String, at: Date, away: Boolean }, { _id: false })],
+    default: [],
+  },
 }, {
   collection: "Test_insert",
   timestamps: true
 });
+// /api/rfq?userId= (admin chat sidebar) and ?rfqNumber= lookups
+RFQSchema.index({ USER_ID: 1, createdAt: -1 });
+RFQSchema.index({ rfq_number: 1 });
 
 if (mongoose.models.RFQ) {
   delete (mongoose.models as any).RFQ;

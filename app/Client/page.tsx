@@ -1,8 +1,11 @@
 "use client";
 
-import { JSX, useCallback, useEffect, useState } from "react";
+import { JSX, useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
+import { formatDue } from "@/lib/dueDate";
+import { poll } from "@/lib/poll";
+import { setPendingUpload } from "@/lib/pendingUpload";
 import QuotationDocument, { RFQData } from "@/components/QuotationDocument";
 import BillingNoteDocument from "@/components/BillingNoteDocument";
 import PaymentStatusBadge from "@/components/payment/PaymentStatusBadge";
@@ -19,7 +22,14 @@ interface Quotation {
   pdfId:   string | null;
   pdfPath: string | null;
   failReason?: string | null;
+  rfqNumber?: string | null;
+  dueAt?: string | null;
 }
+
+// A customer can have several jobs — fetch the RFQ of this quotation, not just the newest.
+// Pre-rfqNumber quotations fall back to the customer's newest RFQ (old behaviour).
+const rfqUrlFor = (q: Quotation, userId: string) =>
+  `/api/rfq?userId=${userId}` + (q.rfqNumber ? `&rfqNumber=${encodeURIComponent(q.rfqNumber)}` : "");
 
 type POStatus = "pending" | "accepted" | "billed";
 
@@ -74,17 +84,45 @@ const STATUS_ORDER: Record<QuotationStatus, number> = {
   failed: -1, // off the timeline — no step is done
 };
 
-const STATUS_META: Record<QuotationStatus, {
-  spotlight: string; dot: string; bar: string; badge: string; label: string;
-}> = {
-  processing: { spotlight: "border-info/25 bg-info/5",        dot: "bg-info",    bar: "from-info to-info/30",         badge: "badge-info",    label: "กำลังประมวลผล" },
-  sent:       { spotlight: "border-success/25 bg-success/5",  dot: "bg-success", bar: "from-success to-success/30",   badge: "badge-success", label: "ส่งแล้ว" },
-  reviewing:  { spotlight: "border-warning/25 bg-warning/5",  dot: "bg-warning", bar: "from-warning to-warning/30",   badge: "badge-warning", label: "กำลังดำเนินการ" },
-  completed:  { spotlight: "border-primary/25 bg-primary/5",  dot: "bg-primary", bar: "from-primary to-primary/30",   badge: "badge-primary", label: "เสร็จสิ้น" },
-  bargaining: { spotlight: "border-accent/25  bg-accent/5",   dot: "bg-accent",  bar: "from-accent  to-accent/30",    badge: "badge-accent",  label: "พร้อมต่อรอง" },
-  confirmed:  { spotlight: "border-success/40 bg-success/10", dot: "bg-success", bar: "from-success to-success/40",   badge: "badge-success", label: "ยืนยันแล้ว" },
-  failed:     { spotlight: "border-error/25 bg-error/5",      dot: "bg-error",   bar: "from-error to-error/30",       badge: "badge-error",   label: "ไม่สำเร็จ" },
+// Quotation grid: job cards shown before / after "แสดงเพิ่ม" (the "+" card is extra)
+const Q_COLLAPSED = 2;
+const Q_EXPANDED  = 5;
+// Grid order (priority sort): what the customer must act on first, jobs waiting on staff next,
+// finished jobs last — a card moves on its own as its status changes. Same group → newest first.
+const JOB_PRIORITY: Record<QuotationStatus, number> = {
+  bargaining: 0, failed: 1,
+  processing: 2, sent: 2, reviewing: 2, completed: 2,
+  confirmed: 3,
 };
+// Filter tabs + card badges over those priority groups (index === key).
+// Colours: orange = the customer must act, grey = waiting on staff, green = done, red = failed.
+const JOB_GROUPS: { key: number; tab: string; label: string; badge: string; dot: string }[] = [
+  { key: 0, tab: "รอต่อรอง",  label: "รอคุณต่อรอง", badge: "bg-accent/10 text-accent",          dot: "bg-accent" },
+  { key: 1, tab: "ไม่สำเร็จ", label: "ไม่สำเร็จ",    badge: "bg-error/10 text-error",            dot: "bg-error" },
+  { key: 2, tab: "รอทีมงาน",  label: "รอทีมงาน",    badge: "bg-base-200 text-base-content/60",  dot: "bg-base-content/40" },
+  { key: 3, tab: "เสร็จแล้ว", label: "เสร็จแล้ว",    badge: "bg-success/10 text-success",        dot: "bg-success" },
+];
+
+// pill buttons of the quotation section
+const QBTN       = "inline-flex h-10 items-center justify-center gap-1.5 rounded-full px-4 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60";
+const QBTN_ACCENT = `${QBTN} bg-accent font-medium text-accent-content hover:bg-accent/90`;
+const QBTN_INK    = `${QBTN} bg-primary font-medium text-primary-content hover:bg-primary/85`;
+const QBTN_GHOST  = `${QBTN} border border-base-300 text-base-content/80 hover:bg-base-200`;
+
+const fmtDateTime = (d: string) =>
+  new Date(d).toLocaleDateString("th-TH", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+const IconCheckSm = () => (
+  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5L20 7" /></svg>
+);
+const IconChevron = ({ up = false }: { up?: boolean }) => (
+  <svg viewBox="0 0 24 24" className={`h-4 w-4 ${up ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+);
+const IconEye = () => (
+  <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.25 12s3.75-7.5 9.75-7.5 9.75 7.5 9.75 7.5-3.75 7.5-9.75 7.5S2.25 12 2.25 12z" /><circle cx="12" cy="12" r="3" />
+  </svg>
+);
 
 const PROCESS_STEPS = [
   { step: "01", title: "อัปโหลดเอกสาร",  desc: "แนบไฟล์ PDF รายการสินค้า ใบสั่งซื้อ หรือ BOQ" },
@@ -201,6 +239,12 @@ export default function Page(): JSX.Element {
   const [pageVisible, setPageVisible] = useState(false);
   const [learnMore, setLearnMore]   = useState(false);
   const [modalQuotation, setModalQuotation] = useState<Quotation | null>(null);
+  // Quotation grid: which job the detail panel shows, show-more state, "+" card drag state
+  const [selectedQid, setSelectedQid] = useState<string | null>(null);
+  const [qExpanded, setQExpanded]     = useState(false);
+  const [qDragging, setQDragging]     = useState(false);
+  const [qFilter, setQFilter]         = useState<number | "all">("all"); // JOB_GROUPS key
+  const qGridRef = useRef<HTMLDivElement>(null);
   const [rfqForModal, setRfqForModal]             = useState<RFQData | null>(null);
   const [rfqForModalLoading, setRfqForModalLoading] = useState(false);
 
@@ -213,44 +257,29 @@ export default function Page(): JSX.Element {
   const email = session?.user?.email ?? "";
   const uid   = (session?.user as { id?: string })?.id ?? "";
 
-  // ── Fetch quotations ─────────────────────────────────────────────────────
-  const fetchQuotations = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res  = await fetch("/api/quotation");
-      const data = await res.json();
-      setQuotations(data.quotations ?? []);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { fetchQuotations(); }, [fetchQuotations]);
-  useEffect(() => {
-    const id = setInterval(() => fetchQuotations(true), 5000);
-    return () => clearInterval(id);
-  }, [fetchQuotations]);
-
-  // ── Fetch PO orders ──────────────────────────────────────────────────────
+  // ── Fetch quotations + PO orders (one request) ──────────────────────────
   const [poOrders, setPoOrders]     = useState<POOrder[]>([]);
   const [poLoading, setPoLoading]   = useState(true);
+  const busyRef = useRef(false); // a quotation is still "processing" → poll fast
 
-  const fetchPOOrders = useCallback(async (silent = false) => {
-    if (!silent) setPoLoading(true);
+  const fetchSummary = useCallback(async (silent = false) => {
+    if (!silent) { setLoading(true); setPoLoading(true); }
     try {
-      const res  = await fetch("/api/po");
+      const res  = await fetch("/api/client/summary");
       const data = await res.json();
-      setPoOrders(Array.isArray(data) ? data : []);
+      const qs: Quotation[] = data.quotations ?? [];
+      busyRef.current = qs.some((q) => q.status === "processing");
+      setQuotations(qs);
+      setPoOrders(Array.isArray(data.poOrders) ? data.poOrders : []);
     } finally {
-      if (!silent) setPoLoading(false);
+      if (!silent) { setLoading(false); setPoLoading(false); }
     }
   }, []);
 
-  useEffect(() => { fetchPOOrders(); }, [fetchPOOrders]);
   useEffect(() => {
-    const id = setInterval(() => fetchPOOrders(true), 8000);
-    return () => clearInterval(id);
-  }, [fetchPOOrders]);
+    fetchSummary();
+    return poll(() => fetchSummary(true), () => (busyRef.current ? 5000 : 20000));
+  }, [fetchSummary]);
 
   // ── Reveal page once both initial fetches complete ───────────────────────
   useEffect(() => {
@@ -357,7 +386,7 @@ export default function Page(): JSX.Element {
     if (!modalQuotation || !userId || userId === "ไม่พบข้อมูล") return;
     setRfqForModal(null);
     setRfqForModalLoading(true);
-    fetch(`/api/rfq?userId=${userId}`, { cache: "no-store" })
+    fetch(rfqUrlFor(modalQuotation, userId), { cache: "no-store" })
       .then((r) => r.json())
       .then((data: RFQData[]) => {
         if (Array.isArray(data) && data.length > 0) setRfqForModal(data[0]);
@@ -477,7 +506,7 @@ export default function Page(): JSX.Element {
   const handleDirectPrint = async () => {
     if (!userId || userId === "ไม่พบข้อมูล" || !latest) return;
     try {
-      const res  = await fetch(`/api/rfq?userId=${userId}`, { cache: "no-store" });
+      const res  = await fetch(rfqUrlFor(latest, userId), { cache: "no-store" });
       const data: RFQData[] = await res.json();
       if (!Array.isArray(data) || data.length === 0) return;
       setRfqForModal(data[0]);
@@ -495,7 +524,7 @@ export default function Page(): JSX.Element {
   const handleDirectDownload = async () => {
     if (!userId || userId === "ไม่พบข้อมูล" || !latest) return;
     try {
-      const res  = await fetch(`/api/rfq?userId=${userId}`, { cache: "no-store" });
+      const res  = await fetch(rfqUrlFor(latest, userId), { cache: "no-store" });
       const data: RFQData[] = await res.json();
       if (!Array.isArray(data) || data.length === 0) return;
       setRfqForModal(data[0]);
@@ -552,13 +581,92 @@ export default function Page(): JSX.Element {
   }, [downloadReady, rfqForModal]);
 
   // ── Derived state ─────────────────────────────────────────────────────────
-  const latest      = quotations[0] ?? null;
-  const meta        = latest ? STATUS_META[latest.status] : null;
+  // the job in the detail panel: the one the customer clicked in the grid, else the newest
+  // stable sort keeps the API's newest-first order inside each priority group
+  const jobs        = [...quotations].sort((a, b) => JOB_PRIORITY[a.status] - JOB_PRIORITY[b.status]);
+  const groupCount  = (k: number) => jobs.filter((q) => JOB_PRIORITY[q.status] === k).length;
+  // a filter whose group just emptied (status changed on a poll) falls back to "all"
+  const activeFilter = qFilter !== "all" && groupCount(qFilter) > 0 ? qFilter : "all";
+  const shownJobs   = activeFilter === "all" ? jobs : jobs.filter((q) => JOB_PRIORITY[q.status] === activeFilter);
+  const latest      = shownJobs.find((q) => q._id === selectedQid) ?? shownJobs[0] ?? null;
   const currentStep = !latest ? null : STEPS.find((s) => s.key === latest.status) ?? {
     label: "ประมวลผลเอกสารไม่สำเร็จ",
     sublabel: latest.failReason ?? "กรุณาตรวจสอบไฟล์แล้วอัปโหลดใหม่อีกครั้ง",
   };
   const isInProgress = latest?.status === "processing" || latest?.status === "sent" || latest?.status === "reviewing";
+
+  // "+" card: hand the file to the upload form, which checks it (PDF, 10 MB) and asks for
+  // the optional deadline before sending — one upload flow, not two
+  const startNewUpload = (files: FileList) => {
+    const file = files[0]; // the system takes one document per job
+    if (!file) return;
+    setPendingUpload(file);
+    router.push("/Client/quotation?upload=1");
+  };
+
+  const collapseQuotations = () => {
+    setQExpanded(false);
+    // the selected job may now be hidden → back to the newest
+    if (shownJobs.findIndex((q) => q._id === selectedQid) >= Q_COLLAPSED) setSelectedQid(null);
+    const top = qGridRef.current?.getBoundingClientRect().top ?? 0;
+    if (top < 80) qGridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  // one job card — used by the first row and by the peek/expand section
+  const renderQCard = (q: Quotation) => {
+    const step   = STATUS_ORDER[q.status] + 1; // failed → 0
+    const g      = JOB_GROUPS[JOB_PRIORITY[q.status]];
+    const active = q._id === latest?._id;
+    // ready to bargain → straight to the Bargain page; otherwise show it in the detail below
+    const open   = () => (q.status === "bargaining" ? router.push(`/Client/Bargain?q=${q._id}`) : setSelectedQid(q._id));
+    return (
+      <div
+        key={q._id}
+        role="button"
+        tabIndex={0}
+        aria-pressed={active}
+        onClick={open}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }}
+        className={`flex min-h-42 cursor-pointer flex-col rounded-2xl border bg-base-100 p-5 text-left transition hover:border-base-content/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          active ? "border-base-content ring-1 ring-base-content hover:border-base-content" : "border-base-300"
+        }`}
+      >
+        {/* top row: file type + status group */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="rounded-md bg-base-200 px-1.5 py-0.5 text-[11px] font-medium tracking-wide text-base-content/55">PDF</span>
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs ${g.badge}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${g.dot} ${g.key === 2 ? "animate-pulse" : ""}`} />
+            {g.label}
+          </span>
+        </div>
+
+        <p className="mt-3 truncate text-sm font-medium" title={q.filename}>{q.filename}</p>
+        <p className="mt-0.5 truncate text-xs text-base-content/40">
+          {fmtDateTime(q.createdAt)}
+          {q.dueAt && ` · ต้องการภายใน ${formatDue(q.dueAt)}`}
+        </p>
+
+        {/* bottom row: customer's turn → button look (the whole card is the click) / else progress */}
+        <div className="mt-auto pt-4">
+          {q.status === "bargaining" ? (
+            <span className={`${QBTN_ACCENT} h-9 w-full`}>ต่อรองราคา <IconArrow /></span>
+          ) : q.status === "failed" ? (
+            <p className="truncate text-xs text-error">ประมวลผลไม่สำเร็จ · กดเพื่อดูสาเหตุ</p>
+          ) : (
+            <>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-base-200">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${q.status === "confirmed" ? "bg-success" : "bg-base-content/80"}`}
+                  style={{ width: `${Math.round((step / STEPS.length) * 100)}%` }}
+                />
+              </div>
+              <p className="mt-2 truncate text-xs text-base-content/55">{step}/{STEPS.length} · {STEPS[step - 1]?.label}</p>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const poLatest       = poOrders[0] ?? null;
   const poMeta         = poLatest ? PO_STATUS_META[poLatest.status] : null;
@@ -889,159 +997,243 @@ export default function Page(): JSX.Element {
             </div>
           </div>
 
-        ) : latest && meta && currentStep ? (
+        ) : latest && currentStep ? (
 
-          /* ── Status Card (มี quotation อยู่) ── */
+          /* ── Quotation grid (RfqGridSection design) ── every job as a card + "+" card;
+                the detail panel below holds everything the old single-job card had,
+                for the job the customer selected ── */
           <div className="card bg-base-100 border border-base-300/70 rounded-[2.5rem] shadow-mc transition-shadow duration-300 hover:shadow-mc-lg overflow-hidden">
-            <div className="card-body gap-5 pt-7 px-7 md:px-9">
+            <div className="card-body gap-0 pt-7 px-5 sm:px-7 md:px-9">
 
-              {/* File header */}
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="w-12 h-12 rounded-full bg-base-200 flex items-center justify-center shrink-0 text-base-content/40">
-                    <IconDoc />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="inline-flex items-center gap-2 text-xs tracking-[0.16em] uppercase text-base-content/55 font-bold mb-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-                      Quotation Request
-                    </p>
-                    <p className="font-medium text-xl tracking-mc leading-snug truncate max-w-lg">
-                      {latest.filename}
-                    </p>
-                    <p className="text-xs text-base-content/40 mt-0.5">
-                      {new Date(latest.createdAt).toLocaleDateString("th-TH", {
-                        year: "numeric", month: "short", day: "numeric",
-                        hour: "2-digit", minute: "2-digit",
-                      })}
-                    </p>
-                  </div>
+              {/* Header */}
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <p className="inline-flex items-center gap-2 text-xs tracking-[0.16em] uppercase text-base-content/55 font-bold mb-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                    Quotation Request
+                  </p>
+                  <h2 className="font-medium text-xl tracking-mc">ใบขอราคาของคุณ</h2>
                 </div>
-                <span className={`badge shrink-0 ${meta.badge}`}>{meta.label}</span>
+                {quotations.length > 1 && (
+                  <button type="button" onClick={() => router.push("/Client/quotation")} className="inline-flex items-center gap-1 text-sm text-base-content/55 hover:text-base-content">
+                    ดูทั้งหมด <IconArrow />
+                  </button>
+                )}
               </div>
 
-              <div className="divider my-0" />
+              {/* Filter tabs (text + underline) with counts; scrolls sideways on a phone.
+                  An empty group's tab is disabled; "ไม่สำเร็จ" only appears when there is one. */}
+              {jobs.length > Q_COLLAPSED && (
+                <div className="-mx-1 mt-4 overflow-x-auto">
+                  <div role="tablist" aria-label="กรองงานตามสถานะ" className="flex min-w-max gap-5 border-b border-base-300 px-1">
+                    {[{ key: "all" as const, tab: "ทั้งหมด" }, ...JOB_GROUPS.filter((g) => g.key !== 1 || groupCount(1) > 0)].map((f) => {
+                      const n  = f.key === "all" ? jobs.length : groupCount(f.key);
+                      const on = activeFilter === f.key;
+                      const hot = n > 0 && (f.key === 0 || f.key === 1); // needs the customer
+                      return (
+                        <button
+                          key={f.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={on}
+                          disabled={n === 0 && f.key !== "all"}
+                          onClick={() => { setQFilter(f.key); setQExpanded(false); setSelectedQid(null); }}
+                          className={`-mb-px flex h-10 items-center gap-1.5 border-b-2 text-sm transition disabled:cursor-default disabled:opacity-40 ${
+                            on ? "border-base-content font-medium text-base-content" : "border-transparent text-base-content/55 hover:text-base-content"
+                          }`}
+                        >
+                          {f.tab}
+                          <span className={`text-xs tabular-nums ${hot ? `rounded-full px-1.5 ${f.key === 0 ? "bg-accent text-accent-content" : "bg-error text-error-content"}` : "text-base-content/40"}`}>
+                            {n}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-              <div className="flex flex-col md:flex-row gap-6">
+              {/* Grid: phone 1 col / tablet 2 / desktop 3 */}
+              <div ref={qGridRef} className="mt-5 grid scroll-mt-24 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 
-                {/* Left: spotlight + CTA */}
-                <div className="flex-1 flex flex-col gap-4">
+                {/* "+" card — click or drop a file; it opens on the upload form (PDF check + deadline).
+                    Phone: first · bigger screens: last in the row */}
+                <label
+                  onDragOver={(e) => { e.preventDefault(); setQDragging(true); }}
+                  onDragLeave={() => setQDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setQDragging(false);
+                    if (e.dataTransfer.files.length) startNewUpload(e.dataTransfer.files);
+                  }}
+                  className={`group order-first sm:order-last flex min-h-33 sm:min-h-42 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center transition focus-within:ring-2 focus-within:ring-accent ${
+                    qDragging ? "border-accent bg-accent/15" : "border-accent/30 bg-accent/5 hover:border-accent/60 hover:bg-accent/10"
+                  }`}
+                >
+                  <input
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="sr-only"
+                    onChange={(e) => {
+                      if (e.target.files?.length) startNewUpload(e.target.files);
+                      e.target.value = ""; // allow picking the same file again
+                    }}
+                  />
+                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-accent text-accent-content transition group-hover:scale-110">
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.2}>
+                      <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                  <span className="mt-2.5 text-sm font-medium">{qDragging ? "ปล่อยไฟล์ตรงนี้ได้เลย" : "ส่งเอกสารใหม่"}</span>
+                  <span className="mt-0.5 text-xs text-base-content/55">คลิกหรือลากไฟล์มาวาง · PDF สูงสุด 10 MB</span>
+                </label>
+
+                {/* First row: top jobs (the "+" card sits next to them) */}
+                {shownJobs.slice(0, Q_COLLAPSED).map(renderQCard)}
+              </div>
+
+              {/* Peek + expand: the hidden jobs show a faded strip; "แสดงเพิ่ม" (or a click on
+                  the strip) slides them open. grid-rows 0fr→1fr animates to the content's real
+                  height; min-h-16 on the clip keeps the peek strip visible while collapsed. */}
+              {shownJobs.length > Q_COLLAPSED && (
+                <div
+                  className={`grid transition-[grid-template-rows] duration-500 ease-out ${qExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}
+                  onClick={qExpanded ? undefined : () => setQExpanded(true)}
+                >
                   <div
-                    onClick={
-                      latest.status === "bargaining" || latest.status === "confirmed"
-                        ? () => setModalQuotation(latest)
-                        : undefined
-                    }
-                    className={`rounded-[1.75rem] border px-6 py-5 flex items-center gap-4 ${meta.spotlight} ${
-                      latest.status === "bargaining" || latest.status === "confirmed"
-                        ? "cursor-pointer hover:opacity-90 transition-opacity"
-                        : ""
+                    className={`min-h-16 overflow-hidden transition-opacity duration-500 ${
+                      qExpanded ? "opacity-100" : "cursor-pointer opacity-60 [mask-image:linear-gradient(to_bottom,black,transparent)]"
                     }`}
                   >
-                    <span className={`w-3 h-3 rounded-full shrink-0 ${meta.dot} ${isInProgress ? "animate-pulse" : ""}`} />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold">{currentStep.label}</p>
-                      <p className="text-sm text-base-content/50 mt-0.5">{currentStep.sublabel}</p>
+                    {/* inert + pointer-events-none while collapsed: peeked cards can't be clicked or
+                        tabbed to — a click falls through to the wrapper and expands instead */}
+                    <div
+                      inert={!qExpanded}
+                      className={`grid grid-cols-1 gap-4 pt-4 sm:grid-cols-2 lg:grid-cols-3 ${qExpanded ? "" : "pointer-events-none"}`}
+                    >
+                      {shownJobs.slice(Q_COLLAPSED, Q_EXPANDED).map(renderQCard)}
                     </div>
-                    {isInProgress && <span className="loading loading-dots loading-sm opacity-30" />}
+                  </div>
+                </div>
+              )}
+
+              {/* Show more / less / all */}
+              {shownJobs.length > Q_COLLAPSED && (
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {!qExpanded ? (
+                    <button type="button" onClick={() => setQExpanded(true)} aria-expanded={false} className={QBTN_GHOST}>
+                      แสดงเพิ่มอีก {Math.min(shownJobs.length, Q_EXPANDED) - Q_COLLAPSED} งาน <IconChevron />
+                    </button>
+                  ) : (
+                    <>
+                      <button type="button" onClick={collapseQuotations} aria-expanded={true} className={QBTN_GHOST}>
+                        ย่อลง <IconChevron up />
+                      </button>
+                      {shownJobs.length > Q_EXPANDED && (
+                        <button type="button" onClick={() => router.push("/Client/quotation")} className={QBTN_INK}>
+                          ดูทั้งหมด {shownJobs.length} งาน <IconArrow />
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* ── Detail: the selected job — name + actions, then the timeline (the status lives there) ── */}
+              <div className="mt-6 border-t border-base-300 pt-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="break-all text-sm font-medium">{latest.filename}</p>
+                    <p className="mt-0.5 text-xs text-base-content/40">
+                      ส่งเมื่อ {fmtDateTime(latest.createdAt)}
+                      {latest.dueAt && ` · ต้องการภายใน ${formatDue(latest.dueAt)}`}
+                    </p>
+                  </div>
+                  <div className="flex w-full flex-wrap gap-2 sm:w-auto">
                     {(latest.status === "bargaining" || latest.status === "confirmed") && (
-                      <svg className="w-4 h-4 text-base-content/30 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                      </svg>
+                      <button type="button" onClick={() => setModalQuotation(latest)} className={`${QBTN_GHOST} flex-1 sm:flex-none`} aria-label="ดูเอกสารใบเสนอราคา">
+                        <IconEye /> ดูเอกสาร
+                      </button>
+                    )}
+                    {latest.status === "bargaining" && (
+                      <button type="button" onClick={() => router.push(`/Client/Bargain?q=${latest._id}`)} className={`${QBTN_ACCENT} flex-1 sm:flex-none`}>
+                        ต่อรองราคา <IconArrow />
+                      </button>
+                    )}
+                    {latest.status === "confirmed" && (
+                      <>
+                        <button type="button" onClick={handleDirectPrint} disabled={printReady} className={`${QBTN_INK} flex-1 sm:flex-none`}>
+                          {printReady ? <span className="loading loading-spinner loading-xs" /> : (
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                            </svg>
+                          )}
+                          พิมพ์
+                        </button>
+                        <button type="button" onClick={handleDirectDownload} disabled={downloadReady} className={`${QBTN_GHOST} flex-1 sm:flex-none`}>
+                          {downloadReady ? <span className="loading loading-spinner loading-xs" /> : (
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                            </svg>
+                          )}
+                          ดาวน์โหลด
+                        </button>
+                      </>
+                    )}
+                    {latest.status === "failed" && (
+                      <button type="button" onClick={() => router.push("/Client/quotation?upload=1")} className={`${QBTN_ACCENT} flex-1 sm:flex-none`}>
+                        อัปโหลดเอกสารใหม่ <IconArrow />
+                      </button>
                     )}
                   </div>
-
-                  {/* Next step hint */}
-                  {latest.status === "failed" && (
-                    <button
-                      onClick={() => router.push("/Client/quotation?upload=1")}
-                      className="btn btn-primary w-full font-semibold gap-2 shadow-lg shadow-primary/20"
-                    >
-                      อัปโหลดเอกสารใหม่
-                      <IconArrow />
-                    </button>
-                  )}
-                  {latest.status !== "bargaining" && latest.status !== "confirmed" && latest.status !== "failed" && (
-                    STEPS[STATUS_ORDER[latest.status] + 1] ? (
-                      <div className="flex items-center gap-3 text-xs text-base-content/30">
-                        <div className="flex-1 h-px bg-base-300" />
-                        <span>ขั้นถัดไป · {STEPS[STATUS_ORDER[latest.status] + 1].label}</span>
-                        <div className="flex-1 h-px bg-base-300" />
-                      </div>
-                    ) : null
-                  )}
-                  {latest.status === "bargaining" && (
-                    <button
-                      onClick={() => router.push("/Client/Bargain")}
-                      className="btn btn-accent w-full font-semibold gap-2 shadow-lg shadow-accent/20"
-                    >
-                      ไปยังหน้าต่อรองราคา
-                      <IconArrow />
-                    </button>
-                  )}
-                  {latest.status === "confirmed" && (
-                    <div className="flex gap-2">
-                      <button
-                        onClick={handleDirectPrint}
-                        disabled={printReady}
-                        className="btn btn-success flex-1 font-semibold gap-2 shadow-lg shadow-success/20"
-                      >
-                        {printReady ? (
-                          <span className="loading loading-spinner loading-sm" />
-                        ) : (
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                          </svg>
-                        )}
-                        พิมพ์
-                      </button>
-                      <button
-                        onClick={handleDirectDownload}
-                        disabled={downloadReady}
-                        className="btn btn-outline btn-success flex-1 font-semibold gap-2"
-                      >
-                        {downloadReady ? (
-                          <span className="loading loading-spinner loading-sm" />
-                        ) : (
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                          </svg>
-                        )}
-                        ดาวน์โหลด
-                      </button>
-                    </div>
-                  )}
                 </div>
 
-                {/* Right: steps timeline */}
-                <div className="md:w-64 shrink-0 flex flex-col gap-0">
+                {/* failed is off the timeline → say why here */}
+                {latest.status === "failed" && (
+                  <div role="alert" className="mt-5 rounded-2xl border border-error/25 bg-error/5 px-5 py-4">
+                    <p className="text-sm font-medium text-error">{currentStep.label}</p>
+                    <p className="mt-0.5 text-sm text-base-content/60">{currentStep.sublabel}</p>
+                  </div>
+                )}
+
+                {/* Timeline — vertical on phone, horizontal from md */}
+                <ol className="mt-6 grid gap-4 md:grid-cols-6 md:gap-2">
                   {STEPS.map((step, i) => {
-                    const done    = i <= STATUS_ORDER[latest.status];
-                    const current = i === STATUS_ORDER[latest.status];
+                    const at      = STATUS_ORDER[latest.status];
+                    const done    = i <= at;
+                    const current = i === at;
                     return (
-                      <div key={step.key} className="flex gap-3">
-                        <div className="flex flex-col items-center">
-                          <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 transition-colors
-                            ${done ? "bg-primary text-primary-content" : "bg-base-200 text-base-content/30"}`}>
-                            {done ? "✓" : i + 1}
-                          </div>
-                          {i < STEPS.length - 1 && (
-                            <div className={`w-px flex-1 my-1 ${done ? "bg-primary/40" : "bg-base-300"}`} />
-                          )}
-                        </div>
-                        <div className="pb-4 pt-1 min-w-0">
-                          <p className={`text-sm font-medium leading-tight ${current ? "text-base-content" : done ? "text-base-content/70" : "text-base-content/30"}`}>
+                      <li key={step.key} className="relative flex items-start gap-3 md:flex-col md:items-center md:text-center">
+                        {i < STEPS.length - 1 && (
+                          <span
+                            className={`absolute left-[11px] top-6 h-[calc(100%-8px)] w-px md:left-[calc(50%+14px)] md:top-3 md:h-px md:w-[calc(100%-20px)] ${
+                              i < at ? "bg-base-content/70" : "bg-base-300"
+                            }`}
+                          />
+                        )}
+                        <span
+                          className={`relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] ${
+                            current && step.key === "bargaining"
+                              ? "bg-accent text-accent-content ring-4 ring-accent/15"
+                              : current && isInProgress
+                                ? "bg-primary text-primary-content ring-4 ring-primary/10 animate-pulse"
+                                : done
+                                  ? "bg-primary text-primary-content"
+                                  : "border border-base-300 bg-base-100 text-base-content/40"
+                          }`}
+                        >
+                          {done ? <IconCheckSm /> : i + 1}
+                        </span>
+                        <div className="md:mt-2 min-w-0">
+                          <p className={`text-sm md:text-xs ${current ? "font-medium text-base-content" : done ? "text-base-content/60" : "text-base-content/40"}`}>
                             {step.label}
                           </p>
-                          {current && (
-                            <p className="text-xs text-base-content/45 mt-0.5">{step.sublabel}</p>
-                          )}
+                          {current && <p className="mt-0.5 text-xs text-base-content/50 md:text-[11px]">{step.sublabel}</p>}
                         </div>
-                      </div>
+                      </li>
                     );
                   })}
-                </div>
-
+                </ol>
               </div>
             </div>
           </div>
