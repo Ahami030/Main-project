@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { put } from "@vercel/blob";
+import { saveFile } from "@/lib/storage";
 import { requireSession } from "@/lib/apiAuth";
 import crypto from "crypto";
 
@@ -23,10 +23,10 @@ export async function POST(req: NextRequest) {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "bin";
   const filename = `PaymentProof/${crypto.randomUUID()}.${ext}`;
 
-  const blob = await put(filename, file, { access: "private" });
+  const fileUrl = await saveFile(filename, file);
 
   return NextResponse.json({
-    filePath: blob.url,
+    filePath: fileUrl,
     originalName: file.name,
     mimeType: file.type,
   });

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSession, requireEmployee, getUser } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
-import { del } from "@vercel/blob";
+import { removeFile } from "@/lib/storage";
 import Quotation from "@/app/models/Quotation";
 import Chat from "@/models/Chat";
 import RFQ from "@/app/models/RFQ";
@@ -26,9 +26,7 @@ export async function DELETE(
 
   const userId = quotation.userId;
 
-  if (quotation.pdfPath?.startsWith("http")) {
-    try { await del(quotation.pdfPath); } catch {}
-  }
+  await removeFile(quotation.pdfPath);
   if (quotation.pdfId) {
     await PDF.findByIdAndDelete(quotation.pdfId);
   }

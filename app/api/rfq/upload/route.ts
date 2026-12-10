@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
 import { openQuotationLimitMessage } from "@/app/models/Quotation";
+import { openFile } from "@/lib/storage";
 
 // Bridge between the browser and the n8n webhook. The browser sends only a small
 // JSON payload (the file is already in Vercel Blob — direct client upload, since
@@ -33,15 +34,9 @@ export async function POST(req: NextRequest) {
   const limitMsg = await openQuotationLimitMessage(body.userId);
   if (limitMsg) return NextResponse.json({ message: limitMsg }, { status: 429 });
 
-  // Bearer token required for private blobs; harmless for public ones
-  const fileRes = await fetch(body.fileUrl, {
-    headers: { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN ?? ""}` },
-  });
-  if (!fileRes.ok) {
-    return NextResponse.json(
-      { message: `ดึงไฟล์จาก storage ไม่ได้ (HTTP ${fileRes.status})` },
-      { status: 502 }
-    );
+  const fileRes = await openFile(body.fileUrl);
+  if (!fileRes) {
+    return NextResponse.json({ message: "ดึงไฟล์จาก storage ไม่ได้" }, { status: 502 });
   }
   const fileBlob = await fileRes.blob();
 

@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local file storage (NEXT_PUBLIC_LOCAL_UPLOADS=1)
+/uploads

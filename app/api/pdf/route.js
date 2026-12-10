@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { put, del } from "@vercel/blob";
+import { saveFile, removeFile } from "@/lib/storage";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { connectMongoDB } from "@/lib/mongo";
@@ -16,7 +16,8 @@ export async function POST(req) {
   // (client upload bypasses the 4.5MB function payload limit for big PDFs)
   if ((req.headers.get("content-type") || "").includes("application/json")) {
     const { url, filename } = await req.json();
-    if (!url || !filename) {
+    // only Blob URLs here — a client-supplied "/uploads/..." would point at someone else's local file
+    if (!url?.startsWith("https://") || !filename) {
       return NextResponse.json({ message: "url and filename required" }, { status: 400 });
     }
     await connectMongoDB();
@@ -44,20 +45,20 @@ export async function POST(req) {
   }
 
   const filename = `PDF/${Date.now()}-${file.name}`;
-  const blob = await put(filename, file, { access: "private" });
+  const fileUrl = await saveFile(filename, file);
 
   await connectMongoDB();
 
   const pdf = await PDF.create({
     userId: session.user.id,
     filename: file.name,
-    path: blob.url,
+    path: fileUrl,
   });
 
   return NextResponse.json({
     message: "Upload success",
     pdfId: pdf._id.toString(),
-    pdfPath: blob.url,
+    pdfPath: fileUrl,
   });
 }
 
@@ -76,9 +77,7 @@ export async function DELETE(req) {
   await connectMongoDB();
   const record = await PDF.findByIdAndDelete(pdfId);
 
-  if (record?.path?.startsWith("http")) {
-    try { await del(record.path); } catch {}
-  }
+  await removeFile(record?.path);
 
   return NextResponse.json({ message: "Deleted" });
 }

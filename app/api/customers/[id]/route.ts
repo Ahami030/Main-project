@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireEmployee } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
-import { del } from "@vercel/blob";
+import { removeFile } from "@/lib/storage";
 import User from "@/app/models/User";
 import WalkinCredential from "@/app/models/WalkinCredential";
 import Quotation from "@/app/models/Quotation";
@@ -133,9 +133,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   // delete PDF files + records referenced by the quotations
   for (const q of quotations) {
-    if (q.pdfPath?.startsWith("http")) {
-      try { await del(q.pdfPath); } catch {}
-    }
+    await removeFile(q.pdfPath);
     if (q.pdfId) await PDF.findByIdAndDelete(q.pdfId);
   }
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
+import { removeFile } from "@/lib/storage";
 import Billing, { archiveBilling } from "@/app/models/Billing";
 import PurchaseOrder from "@/app/models/PurchaseOrder";
 
@@ -41,15 +42,11 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const { del } = await import("@vercel/blob");
-
   const allPOs = await PurchaseOrder.find({ userId: customerId }, { filePath: 1 }).lean() as Array<{ filePath?: string; _id: unknown }>;
 
   let deletedFiles = 0;
   for (const po of allPOs) {
-    if (po.filePath?.startsWith("http")) {
-      try { await del(po.filePath); deletedFiles++; } catch {}
-    }
+    if (po.filePath) { await removeFile(po.filePath); deletedFiles++; }
   }
 
   const poResult = await PurchaseOrder.deleteMany({ userId: customerId });

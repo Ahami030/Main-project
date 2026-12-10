@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/apiAuth";
+import { openFile } from "@/lib/storage";
 
 export async function GET(req: NextRequest) {
   const sessionOrRes = await requireSession();
@@ -8,17 +9,9 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url).searchParams.get("url");
   if (!url) return NextResponse.json({ message: "url required" }, { status: 400 });
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    console.error("[chat/file] BLOB_READ_WRITE_TOKEN is not set");
-    return NextResponse.json({ message: "Storage token missing" }, { status: 500 });
-  }
-
-  const blobRes = await fetch(url, {
-    headers: { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}` },
-  });
-
-  if (!blobRes.ok) {
-    console.error(`[chat/file] blob fetch failed: ${blobRes.status} ${url}`);
+  const blobRes = await openFile(url);
+  if (!blobRes) {
+    console.error(`[chat/file] file not found: ${url}`);
     return NextResponse.json({ message: "File not found" }, { status: 404 });
   }
 

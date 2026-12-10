@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireSession, getUser } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
+import { removeFile } from "@/lib/storage";
 import Chat from "@/models/Chat";
 
 const TWO_MIN = 2 * 60 * 1000;
@@ -49,13 +50,7 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   const isAdmin = user.role === "admin" || user.role === "employee";
   if (!isOwner && !isAdmin) return NextResponse.json({ message: "Forbidden" }, { status: 403 });
 
-  // ลบไฟล์จาก Vercel Blob
-  if (chat.fileUrl?.startsWith("http")) {
-    try {
-      const { del } = await import("@vercel/blob");
-      await del(chat.fileUrl);
-    } catch {}
-  }
+  await removeFile(chat.fileUrl);
 
   chat.isDeleted = true;
   chat.message   = "";

@@ -78,17 +78,8 @@ export async function archiveBilling(
     ).lean() as Array<{ filePath?: string }>;
 
     if (opts.deletePOFiles) {
-      const { unlink } = await import("fs/promises");
-      const nodePath   = await import("path");
-      for (const po of pos) {
-        if (po.filePath) {
-          const abs = nodePath.default.join(
-            process.cwd(),
-            po.filePath.replace(/^\//, "")
-          );
-          try { await unlink(abs); } catch {}
-        }
-      }
+      const { removeFile } = await import("@/lib/storage");
+      for (const po of pos) await removeFile(po.filePath);
     }
 
     if (opts.deletePORecords) {

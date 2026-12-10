@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { connectMongoDB } from "@/lib/mongo";
 import PDF from "@/app/models/PDF";
+import { openFile } from "@/lib/storage";
 
 export async function GET(req) {
   const session = await getServerSession(authOptions);
@@ -29,7 +30,7 @@ export async function GET(req) {
   }
   if (!pdf && filenameParam) {
     // filenameParam อาจเป็น blob URL หรือ filename ธรรมดา
-    const isUrl = filenameParam.startsWith("http");
+    const isUrl = filenameParam.startsWith("http") || filenameParam.startsWith("/uploads/");
     const query = isUrl ? { path: filenameParam } : { filename: filenameParam };
     pdf = await PDF.findOne(isAdmin ? query : { ...query, userId: session.user.id });
   }
@@ -42,11 +43,8 @@ export async function GET(req) {
     return new NextResponse("File not found", { status: 404 });
   }
 
-  const blobRes = await fetch(pdf.path, {
-    headers: { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}` },
-  });
-
-  if (!blobRes.ok) {
+  const blobRes = await openFile(pdf.path);
+  if (!blobRes) {
     return new NextResponse("File not found", { status: 404 });
   }
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession, getUser } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
 import PaymentProof from "@/app/models/PaymentProof";
+import { openFile } from "@/lib/storage";
 
 export async function GET(req: NextRequest) {
   const sessionOrRes = await requireSession();
@@ -33,17 +34,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ message: "File not found" }, { status: 404 });
   }
 
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
-    console.error("[payment-proof/file] BLOB_READ_WRITE_TOKEN is not set");
-    return NextResponse.json({ message: "Storage token missing" }, { status: 500 });
-  }
-
-  const blobRes = await fetch(proof.filePath, {
-    headers: { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}` },
-  });
-
-  if (!blobRes.ok) {
-    console.error(`[payment-proof/file] blob fetch failed: ${blobRes.status} ${proof.filePath}`);
+  const blobRes = await openFile(proof.filePath);
+  if (!blobRes) {
+    console.error(`[payment-proof/file] file not found: ${proof.filePath}`);
     return NextResponse.json({ message: "File not found" }, { status: 404 });
   }
 

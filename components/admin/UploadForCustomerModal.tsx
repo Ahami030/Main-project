@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { upload } from '@vercel/blob/client';
+import { uploadPdf } from '@/lib/uploadPdf';
 import { localInputMin, parseDueAt } from '@/lib/dueDate';
 
 type Customer = {
@@ -103,17 +103,8 @@ export default function UploadForCustomerModal({ onClose, onDone }: Props) {
 
       // 2) same upload chain as the customer flow (Client/quotation handleSend)
       setMessage('กำลังอัปโหลดไฟล์…');
-      const blob = await upload(`PDF/${Date.now()}-${file.name}`, file, {
-        access: 'private',
-        handleUploadUrl: '/api/pdf/upload',
-      });
-
-      const pdfRes = await fetch('/api/pdf', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: blob.url, filename: file.name }),
-      });
-      pdfData = pdfRes.ok ? await pdfRes.json() : {};
+      const { fileUrl, ...pdfInfo } = await uploadPdf(file);
+      pdfData = pdfInfo;
 
       setMessage('กำลังประมวลผลเอกสาร อาจใช้เวลาสักครู่…');
       const d = new Date();
@@ -124,9 +115,9 @@ export default function UploadForCustomerModal({ onClose, onDone }: Props) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           userId: customer._id,
-          filename: blob.url,
+          filename: fileUrl,
           rfq_number: rfqNumber,
-          fileUrl: blob.url,
+          fileUrl,
           origName: file.name,
         }),
       });

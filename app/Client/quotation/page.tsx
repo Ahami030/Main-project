@@ -3,7 +3,7 @@ import { JSX, useCallback, useEffect, useRef, useState } from "react";
 import { poll } from "@/lib/poll";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { upload } from "@vercel/blob/client";
+import { uploadPdf } from "@/lib/uploadPdf";
 import { takePendingUpload } from "@/lib/pendingUpload";
 import { DUE_BADGE, dueInfo, formatDue, isDueOpen, localInputMin, parseDueAt } from "@/lib/dueDate";
 
@@ -365,20 +365,8 @@ export default function Page(): JSX.Element {
 
     let pdfData: { pdfId?: string; pdfPath?: string } = {};
     try {
-      // Direct browser→Blob upload — Vercel functions reject bodies > 4.5MB
-      // (FUNCTION_PAYLOAD_TOO_LARGE on image-layer PDFs), so the file never touches one.
-      // access "private" to match the store (public uploads get rejected with HTTP 400)
-      const blob = await upload(`PDF/${Date.now()}-${pdfFile.name}`, pdfFile, {
-        access: "private",
-        handleUploadUrl: "/api/pdf/upload",
-      });
-
-      const pdfRes = await fetch("/api/pdf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: blob.url, filename: pdfFile.name }),
-      });
-      pdfData = pdfRes.ok ? await pdfRes.json() : {};
+      const { fileUrl, ...pdfInfo } = await uploadPdf(pdfFile);
+      pdfData = pdfInfo;
 
       setUploadMessage("กำลังประมวลผลเอกสาร อาจใช้เวลาสักครู่…");
       // rfq_number is generated here (RFQ-XXXXXX-YYMMDD, same style as PO/BILL/PAY numbers),
@@ -392,9 +380,9 @@ export default function Page(): JSX.Element {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: uid,
-          filename: blob.url,
+          filename: fileUrl,
           rfq_number: rfqNumber,
-          fileUrl: blob.url,
+          fileUrl,
           origName: pdfFile.name,
         }),
       });

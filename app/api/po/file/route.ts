@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSession, getUser } from "@/lib/apiAuth";
 import { connectMongoDB } from "@/lib/mongo";
 import PurchaseOrder from "@/app/models/PurchaseOrder";
+import { openFile } from "@/lib/storage";
 
 export async function GET(req: NextRequest) {
   const sessionOrRes = await requireSession();
@@ -33,11 +34,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ message: "File not found" }, { status: 404 });
   }
 
-  const blobRes = await fetch(po.filePath, {
-    headers: { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN}` },
-  });
-
-  if (!blobRes.ok) {
+  const blobRes = await openFile(po.filePath);
+  if (!blobRes) {
     return NextResponse.json({ message: "File not found" }, { status: 404 });
   }
 
