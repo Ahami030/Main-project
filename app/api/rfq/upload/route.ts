@@ -45,6 +45,11 @@ export async function POST(req: NextRequest) {
   fd.append("userId", body.userId);
   fd.append("filename", body.filename ?? body.fileUrl);
   fd.append("rfq_number", body.rfq_number ?? "");
+  // where n8n's "Callback to Web" / "Callback Failed" nodes POST back
+  // ({{ $('Webhook v').item.json.body.callback_url }}), so the workflow needs no edits
+  // between local and Vercel. Local dev sets N8N_CALLBACK_URL (n8n in Docker can't
+  // reach localhost:3000); on Vercel the request's own origin is the main domain.
+  fd.append("callback_url", process.env.N8N_CALLBACK_URL || new URL("/api/rfq/callback", req.url).href);
 
   try {
     const res = await fetch(url, {
